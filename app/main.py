@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
+from app.read_only import ReadOnlyHTTPMiddleware
 from app.routers import calendar, compat, health, refresh_runs, stocks, themes
 
 settings = get_settings()
@@ -16,9 +17,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=allow_credentials,
-    allow_methods=['*'],
+    allow_methods=['GET', 'HEAD', 'OPTIONS'],
     allow_headers=['*'],
 )
+
+app.add_middleware(ReadOnlyHTTPMiddleware)
 
 app.include_router(health.router)
 app.include_router(stocks.router)
