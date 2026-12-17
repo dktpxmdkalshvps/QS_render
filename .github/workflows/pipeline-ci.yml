@@ -1,0 +1,46 @@
+name: Pipeline migration and ingestion
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: qs_ci
+          POSTGRES_PASSWORD: qs_ci_ephemeral
+          POSTGRES_DB: qs_ci_source
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qs_ci -d qs_ci_source"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      APP_ENV: ci
+      DATABASE_URL: postgresql://qs_ci:qs_ci_ephemeral@127.0.0.1:5432/qs_ci_source
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r pipeline/requirements.txt httpx==0.28.1
+      - name: Existing API and runtime tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Pipeline unit tests
+        run: python -m unittest discover -s pipeline -p 'test_*.py' -v
+      - name: Upgrade legacy schema while preserving 15 original stocks
+        run: python tests/pipeline_postgres.py prepare
+      - name: Atomic batches, 101 securities, checkpoint resume and refresh
+        run: |
+          python pipeline/integration.py
+          python pipeline/ingestion_integration.py
+          python pipeline/backfill_integration.py
+      - name: Compare stored observations with API responses
+        run: python tests/pipeline_postgres.py api

@@ -1,0 +1,25 @@
+# INACTIVE: outside .github/workflows and ends in .example.
+# UTC EST/EDT ticks are filtered by scheduled.py using the exchange calendar.
+name: NASDAQ research collection validation
+on:
+  schedule:
+    - cron: '50 13,14 * * 1-5'
+    - cron: '20 17,18,20,21 * * 1-5'
+permissions:
+  contents: read
+concurrency:
+  group: nasdaq-research-validation
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r pipeline/requirements.txt
+      # Provision an authorized dated manifest before enabling this template.
+      - run: python pipeline/scheduled.py --universe private/universe.json --allow-personal-research
+# No DATABASE_URL, production writer, public source or active job.

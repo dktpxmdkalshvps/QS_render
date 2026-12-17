@@ -20,6 +20,14 @@ def assert_runtime_schema(engine):
             actual = set(connection.execute(text('SELECT version_num FROM alembic_version')).scalars())
             if actual != expected:
                 raise RuntimeError('SCHEMA_MISMATCH: migration revision differs from this release')
+            pipeline_columns = {
+                'opening_bars': {'id', 'ticker', 'session_date', 'open', 'high', 'low', 'close', 'volume', 'observed_at', 'fetched_at', 'source'},
+                'daily_prices': {'id', 'ticker', 'session_date', 'open', 'high', 'low', 'close', 'volume', 'observed_at', 'fetched_at', 'source', 'adjusted_close', 'dividends', 'stock_splits', 'capital_gains'},
+                'backfill_checkpoints': {'id', 'run_key', 'ticker', 'start_date', 'end_date', 'source', 'row_count', 'completed_at'},
+            }
+            for name, required in pipeline_columns.items():
+                if not inspector.has_table(name) or not required.issubset({c['name'] for c in inspector.get_columns(name)}):
+                    raise RuntimeError('SCHEMA_MISMATCH: pipeline storage missing or incompatible: ' + name)
             for table in Base.metadata.sorted_tables:
                 if not inspector.has_table(table.name):
                     raise RuntimeError('SCHEMA_MISMATCH: required table missing: ' + table.name)
@@ -31,3 +39,4 @@ def assert_runtime_schema(engine):
         raise
     except Exception:
         raise RuntimeError('SCHEMA_CHECK_FAILED: database unavailable or incompatible; startup refused') from None
+
