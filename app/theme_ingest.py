@@ -6,10 +6,16 @@ Without --write, reports coverage only. Writes append an atomic, complete batch.
 import argparse
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 import re
 from sqlalchemy import select, text
 from app.theme_screen import SOURCE, KEYS, evaluate, number
+
+
+def provider_peg(info):
+    trailing=number(info.get('trailingPegRatio'))
+    return trailing if trailing is not None else number(info.get('pegRatio'))
 
 
 def sequence(frame, field, count, consecutive_days):
@@ -54,7 +60,7 @@ def collect(symbol, now):
     if price is None or price <= 0 or history.index[-1].date() != completed.index[-1].date():
         raise ValueError('Invalid or stale last price')
     metrics = {'price': price, 'volume': number(float(last.Volume)), 'marketCap': number(info.get('marketCap')),
-        'per': number(info.get('trailingPE')), 'peg': number(info.get('trailingPegRatio')),
+        'per': number(info.get('trailingPE')), 'peg': provider_peg(info),
         'pbr': number(info.get('priceToBook'))}
     for out, raw in [('roe','returnOnEquity'),('revenueGrowth','revenueGrowth'),('operatingMargin','operatingMargins')]:
         value = number(info.get(raw)); metrics[out] = value*100 if value is not None else None
@@ -77,16 +83,18 @@ def collect(symbol, now):
     sec_evidence = None
     sec_error = None
     if any(metrics.get(k) is None for k in ('fiveYearProfitGrowth','profitGrowthAccelerating')):
-        from app.sec_history import supplement
+        from app.sec_history import supplement, snapshot_supplement
         try:
-            extra, sec_evidence = supplement(ticker, symbol, now)
+            cache = os.environ.get('QS_SEC_GROWTH_CACHE','').strip()
+            extra, sec_evidence = (snapshot_supplement(cache,symbol,now) if cache
+                                   else supplement(ticker, symbol, now))
             for key, value in extra.items():
                 if metrics.get(key) is None:
                     metrics[key] = value
         except Exception as exc:
             # A secondary outage must not destroy valid primary data or create
             # fake history. The failed coverage remains visible in the record.
-            sec_error = type(exc).__name__
+            sec_error = type(exc).__name__ + (':'+str(exc.code) if hasattr(exc,'code') else '')
     dividend_rate = number(info.get('trailingAnnualDividendRate'))
     metrics['dividendYield'] = dividend_rate/price*100 if dividend_rate is not None else None
     # Complete calendar years only; do not invent missing years or use partial current year.

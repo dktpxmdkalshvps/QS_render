@@ -1,6 +1,8 @@
 """Current SEC US-GAAP history supplement. Not a PIT reconstruction."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 import hashlib
+import gzip
 import json
 import os
 import re
@@ -110,7 +112,9 @@ def supplement(ticker,symbol,now):
         if filing.get('type') not in ('10-K','10-Q'):
             continue
         url=urlparse(filing.get('edgarUrl',''))
-        match=re.fullmatch(r'/sec-filing/'+re.escape(symbol)+r'/[^/]+_(\d+)',url.path)
+        # Share classes can use the sibling ticker in Yahoo's filing URL;
+        # official submissions below still must list the requested ticker.
+        match=re.fullmatch(r'/sec-filing/[A-Z0-9.-]+/[^/]+_(\d+)',url.path)
         if url.hostname=='finance.yahoo.com' and match:
             ciks.add(int(match.group(1)))
     if len(ciks)!=1:
@@ -125,3 +129,35 @@ def supplement(ticker,symbol,now):
         raise ValueError('SEC facts issuer mismatch')
     metrics,evidence=growth_metrics(facts,now.date())
     return metrics,{'companyfacts':source,'submissions':sub_source,'cik':cik,**evidence}
+
+
+def snapshot_supplement(path,symbol,now):
+    """Use a reviewed public SEC extract when runtime SEC requests are denied.
+
+    The extract is source-controlled public financial data, not a secret or a
+    flag override. Recompute all growth metrics from its dated XBRL facts.
+    """
+    if Path(path).stat().st_size>10_000_000:
+        raise ValueError('SEC snapshot too large')
+    opener=gzip.open if str(path).endswith('.gz') else open
+    with opener(path,'rb') as stream:
+        raw=stream.read(10_000_001)
+    if len(raw)>10_000_000:
+        raise ValueError('SEC snapshot decompressed size exceeds bound')
+    snapshot=json.loads(raw)
+    fetched=datetime.fromisoformat(snapshot['fetchedAt'])
+    if fetched.tzinfo is None or not timedelta(0)<=now-fetched<=timedelta(hours=72):
+        raise ValueError('SEC snapshot expired or from future')
+    entry=snapshot['companies'][symbol]
+    facts=entry['facts']
+    cik=int(entry['cik'])
+    if int(facts.get('cik',-1))!=cik or symbol not in entry['officialTickers']:
+        raise ValueError('SEC snapshot issuer mismatch')
+    if entry['companyfactsSource']['url']!=f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json':
+        raise ValueError('Invalid SEC snapshot source')
+    digest=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
+    if digest!=entry['extractSha256']:
+        raise ValueError('SEC snapshot extract hash mismatch')
+    metrics,evidence=growth_metrics(facts,now.date())
+    return metrics,{'companyfacts':entry['companyfactsSource'],'submissions':entry['submissionsSource'],
+        'cik':cik,'snapshotFetchedAt':snapshot['fetchedAt'],'extractSha256':digest,**evidence}

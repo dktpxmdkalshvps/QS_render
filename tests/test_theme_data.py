@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.models import Stock, ThemeSnapshot
 from app.theme_screen import SOURCE, KEYS, evaluate, theme_response
-from app.theme_ingest import persist
+from app.theme_ingest import persist, provider_peg
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from app.main import app
@@ -28,6 +28,11 @@ def metrics():
 
 
 class RuleTests(unittest.TestCase):
+    def test_provider_peg_field_fallback_without_inventing_growth(self):
+        self.assertEqual(provider_peg({'trailingPegRatio':None,'pegRatio':.15}),.15)
+        self.assertEqual(provider_peg({'trailingPegRatio':.8,'pegRatio':.15}),.8)
+        self.assertEqual(provider_peg({'trailingPegRatio':-1,'pegRatio':.15}),-1)
+        self.assertIsNone(provider_peg({}))
     def test_all_nine_have_positive_and_missing_controls(self):
         for key in KEYS:
             with self.subTest(key=key):
