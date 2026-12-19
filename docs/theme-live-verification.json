@@ -1,11 +1,24 @@
 {
   "source": "yahoo_theme_v1",
+  "supplement": "SEC companyfacts US-GAAP",
+  "verifiedAt": "2026-12-19T06:38:28.173948+00:00",
   "symbols": [
     "AAPL",
     "KO"
   ],
   "duplicate_replay_wrote": false,
   "snapshot_rows": 18,
+  "rule_review": "User approved high-margin (>30%) without market-leadership condition",
+  "historyCoverage": {
+    "AAPL": {
+      "annualNetIncome": 6,
+      "quarterlyOperatingIncome": 7
+    },
+    "KO": {
+      "annualNetIncome": 6,
+      "quarterlyOperatingIncome": 7
+    }
+  },
   "themes": {
     "undervalued_growth": {
       "totalCount": 0,
@@ -15,9 +28,9 @@
     },
     "growth_momentum": {
       "totalCount": 0,
-      "evaluatedCount": 0,
-      "missingCount": 2,
-      "dataStatus": "unavailable"
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
     },
     "safe_growth": {
       "totalCount": 0,
@@ -44,10 +57,10 @@
       "dataStatus": "historical"
     },
     "bugatti": {
-      "totalCount": 0,
-      "evaluatedCount": 0,
-      "missingCount": 2,
-      "dataStatus": "unavailable"
+      "totalCount": 2,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
     },
     "dividend": {
       "totalCount": 0,

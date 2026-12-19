@@ -8,7 +8,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 import re
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.theme_screen import SOURCE, KEYS, evaluate, number
 
 
@@ -74,6 +74,19 @@ def collect(symbol, now):
         metrics['profitGrowthAccelerating'] = int(0 < growth[0] < growth[1] < growth[2])
     fcf = sequence(ticker.get_cash_flow(freq='yearly'), 'FreeCashFlow', 3, (330,400))
     metrics['stableFcf'] = int(all(v>0 for v in fcf)) if fcf else None
+    sec_evidence = None
+    sec_error = None
+    if any(metrics.get(k) is None for k in ('fiveYearProfitGrowth','profitGrowthAccelerating')):
+        from app.sec_history import supplement
+        try:
+            extra, sec_evidence = supplement(ticker, symbol, now)
+            for key, value in extra.items():
+                if metrics.get(key) is None:
+                    metrics[key] = value
+        except Exception as exc:
+            # A secondary outage must not destroy valid primary data or create
+            # fake history. The failed coverage remains visible in the record.
+            sec_error = type(exc).__name__
     dividend_rate = number(info.get('trailingAnnualDividendRate'))
     metrics['dividendYield'] = dividend_rate/price*100 if dividend_rate is not None else None
     # Complete calendar years only; do not invent missing years or use partial current year.
@@ -96,13 +109,17 @@ def collect(symbol, now):
             crossedMa200=int(adjusted.iloc[-2] <= adjusted.iloc[-201:-1].mean() and adjusted.iloc[-1] > ma200))
     return {'metrics':metrics, 'industry':info.get('industry'), 'sessionDate':history.index[-1].date().isoformat(),
             'fetchedAt':datetime.now(timezone.utc).isoformat(), 'source':SOURCE,
-            'limitations':['current revised provider data, not PIT', 'market leadership not verified',
+            'secEvidence':sec_evidence, 'secError':sec_error,
+            'limitations':['current revised provider data, not PIT',
                            'history coverage may be insufficient for 5y/quarterly rules']}
 
 
 def persist(db, records, now):
     from app.models import Stock, ThemeSnapshot, RefreshRun
     symbols = sorted(records)
+    if db.get_bind().dialect.name == 'postgresql':
+        # Serialize overlapping collector commits without a schema migration.
+        db.execute(text('SELECT pg_advisory_xact_lock(734090019)'))
     stored = set(db.scalars(select(Stock.ticker).where(Stock.ticker.in_(symbols), Stock.market.in_(['NASDAQ','NYSE','AMEX']))))
     if not symbols or stored != set(symbols):
         raise ValueError('All requested tickers must already exist as supported US stocks')
@@ -131,17 +148,22 @@ def persist(db, records, now):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--symbols', required=True)
+    parser.add_argument('--symbols', help='Comma-separated tickers; default: all registered US stocks')
     parser.add_argument('--write', action='store_true')
     args=parser.parse_args()
-    symbols=args.symbols.split(',')
-    if len(symbols)>110 or len(set(symbols))!=len(symbols) or not all(re.fullmatch(r'[A-Z][A-Z0-9.-]{0,15}',s) for s in symbols):
+    from app.database import SessionLocal
+    from app.models import Stock
+    with SessionLocal() as db:
+        registered=set(db.scalars(select(Stock.ticker).where(Stock.market.in_(['NASDAQ','NYSE','AMEX']))))
+    symbols=args.symbols.split(',') if args.symbols else sorted(registered)
+    if not symbols or len(symbols)>110 or len(set(symbols))!=len(symbols) or not all(re.fullmatch(r'[A-Z][A-Z0-9.-]{0,15}',s) for s in symbols):
         parser.error('1–110 unique supported tickers required')
+    if not set(symbols)<=registered:
+        parser.error('Requested tickers must already be registered as supported US stocks')
     records={s:collect(s,datetime.now(timezone.utc)) for s in symbols}
     counts={k:{state:sum(evaluate(k,r['metrics'])['status']==state for r in records.values())
                for state in ('pass','fail','unknown')} for k in KEYS}
     if args.write:
-        from app.database import SessionLocal
         with SessionLocal() as db:
             persist(db, records, datetime.now(timezone.utc))
     print(json.dumps({'source':SOURCE,'symbols':symbols,'coverage':counts,'written':args.write}))

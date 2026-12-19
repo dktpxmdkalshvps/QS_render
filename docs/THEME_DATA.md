@@ -1,7 +1,8 @@
 # Theme collection and publication
 
 The API previously returned an unconditional empty list for all nine keys.
-`app.theme_ingest` now fetches actual Yahoo equity data and stores an atomic
+`app.theme_ingest` now fetches actual Yahoo equity data, supplements long earnings
+history from SEC companyfacts, and stores an atomic
 append-only batch in the existing `theme_snapshots` table. It never uses seed rows.
 There are no schema changes, startup writes or public HTTP write routes.
 
@@ -17,6 +18,8 @@ python -m app.theme_ingest --symbols AAPL,MSFT,NVDA,KO --write
 
 The first command reports coverage without writing. The second appends results;
 each requested equity must already be registered as a supported US stock. It uses
+the whole registered US stock set if `--symbols` is omitted; KRX rows are preserved
+and excluded from this US screening job. It uses
 the existing DATABASE_URL, so confirm that target before executing. This task's
 user explicitly waived backup; nothing truncates, deletes, seeds or migrates it.
 Collection failure aborts the batch. No tickers are automatically added/replaced.
@@ -48,6 +51,17 @@ close with source timestamp, not real-time. Unknown values remain null.
 - Five consecutive earnings increases require six annual observations; three
   positive, accelerating YoY quarterly operating-profit growth rates require
   seven consecutive quarters and positive comparable profit bases.
+- When Yahoo lacks those observations, issuer CIK is obtained from its SEC filing
+  links and verified against official SEC submissions tickers. SEC US-GAAP USD
+  NetIncomeLoss / OperatingIncomeLoss histories supplement missing growth flags.
+  Only published, non-future observations are used. Same-day conflicting values,
+  currency mismatches and period gaps remain unknown. Q4 is explicitly derived
+  from same-concept FY minus matching 9-month YTD, with nearby filing dates,
+  when no direct standalone Q4 exists; provenance records both the method and
+  selected periods. Current latest-filed comparisons are not a PIT replay.
+  Official API documentation: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
+  Requests are sequential with a 0.25-second pause. `QS_SEC_USER_AGENT` can override
+  the project URL identity. No API key, subscription or paid resource is needed.
 - Stable cash flow means three completed annual FCF values >0. Deep value net
   cash means reported cash minus debt >0.
 - Breakout requires an actual latest-session upward crossing of adjusted 200MA
@@ -56,14 +70,14 @@ close with source timestamp, not real-time. Unknown values remain null.
 - The product's existing ten-year dividend-growth rule remains a custom screen;
   it does not claim official Dividend Aristocrats membership. Only complete
   calendar years count; ten increases need eleven annual totals.
-- Market leadership has no verified feed/quantitative definition. The top-tier
-  theme cannot pass on operating margin alone. Its missing leadership evidence
-  is returned as unknown. No manual/proxy assertion is made by the collector.
-- Yahoo can return fewer than six annual/seven quarterly observations. Safe
-  growth and earnings momentum then remain unknown unless a known failing
-  mandatory condition already settles rejection. Filling tabs with invented
-  history is not part of this fix. Complete coverage needs an additional verified
-  long-history source and a reviewed market-leadership rule.
+- User approved relabeling the former top-tier theme as 고마진, requiring operating
+  margin >30% plus the common guard. API key `bugatti` remains compatible. Market
+  leadership or a rank of expected investment returns is not claimed.
+- Yahoo is limited to four annual/five quarterly observations. SEC supplements
+  those histories where matching standard taxonomy facts exist. Where both
+  sources are insufficient or unavailable, the relevant condition remains
+  unknown unless a known mandatory failure already settles rejection. No custom
+  company taxonomy is guessed and no tab is filled with fabricated history.
 - Current revised history is not PIT and is unsuitable as-is for historical
   strategy validation. The collection is for the current dashboard only.
 
@@ -72,4 +86,6 @@ close with source timestamp, not real-time. Unknown values remain null.
 Rule boundaries, missing/non-finite inputs, all nine HTTP routes, opt-in source,
 seed exclusion, idempotent replay, existing-row preservation, stale/future batches
 and no resurrection of stale passes are tested in `tests/test_theme_data.py`.
-Do not merge this patch claiming all nine strategies have complete data coverage.
+SEC boundaries, period gaps, future filings, currency mismatch, ambiguity and Q4
+derivation are covered in `tests/test_sec_history.py`. Coverage is reported per
+equity and theme; it is not a guarantee of complete data for every issuer.

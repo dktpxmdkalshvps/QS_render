@@ -42,9 +42,11 @@ class RuleTests(unittest.TestCase):
             m=metrics();m[field]=value
             self.assertEqual(evaluate(key,m)['status'],'fail')
 
-    def test_market_leadership_not_inferred_from_margin(self):
+    def test_high_margin_rule_needs_no_market_leadership_claim(self):
         m=metrics();del m['verifiedMarketLeadership']
-        self.assertEqual(evaluate('bugatti',m)['status'],'unknown')
+        self.assertEqual(evaluate('bugatti',m)['status'],'pass')
+        m['operatingMargin']=30
+        self.assertEqual(evaluate('bugatti',m)['status'],'fail')
 
     def test_nan_and_boolean_are_not_valid_metrics(self):
         for bad in (float('nan'),float('inf'),True,'20'):

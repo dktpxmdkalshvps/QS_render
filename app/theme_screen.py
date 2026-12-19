@@ -29,8 +29,8 @@ def evaluate(key, metrics):
         'high_roe': [('roe', lambda x: x > 15), ('per', lambda x: 0 < x < 15)],
         'breakout': [('crossedMa200', lambda x: x == 1), ('ma50', lambda x: x > 0),
                      ('ma200', lambda x: x > 0)],
-        # No numerical proxy silently substitutes for market dominance.
-        'bugatti': [('operatingMargin', lambda x: x > 30), ('verifiedMarketLeadership', lambda x: x == 1)],
+        # User-approved margin-only screen; retain API key for compatibility.
+        'bugatti': [('operatingMargin', lambda x: x > 30)],
         'dividend': [('dividendYield', lambda x: x > 4), ('stableFcf', lambda x: x == 1)],
         # Preserve existing product's 10-year rule; UI explicitly calls this custom.
         'dividend_aristocrat': [('dividendIncreaseYears', lambda x: x >= 10)],
