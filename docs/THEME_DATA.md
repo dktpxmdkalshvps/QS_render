@@ -6,6 +6,25 @@ history from SEC companyfacts, and stores an atomic
 append-only batch in the existing `theme_snapshots` table. It never uses seed rows.
 There are no schema changes, startup writes or public HTTP write routes.
 
+## Explicit one-time operational bootstrap
+
+PR merge alone does not run the collector or enable publication. For this user's
+authorized deployment recovery, an opt-in build switch can run collection using
+the service's existing DB credential, without exposing it or adding an HTTP writer:
+
+- Save `QS_PUBLIC_THEME_SOURCE=yahoo_theme_v1`, `QS_RUN_THEME_INGEST=1`, and
+  `QS_THEME_EXPECT_DATABASE=<confirmed database name>` for the intended deploy.
+- The build installs collector requirements and runs the offline CLI with a DB
+  name preflight check. All records are collected before the append-only commit.
+- Monitor the deploy AND DB batch/HTTP results. A triggered build is not success.
+- After completion, save `QS_RUN_THEME_INGEST=0` without deploying. It must not
+  remain enabled for unrelated future deploys. Keep the source selection enabled.
+
+No migrations, table clearing, new resources or public write routes are introduced.
+Normal builds remain unchanged. A collector/network error fails the build before
+traffic switches; the previous service version stays live. Database writes already
+committed during a build are not undone by a later deploy failure.
+
 ## Explicit collection
 
 From the backend repository/root on the intended machine:
