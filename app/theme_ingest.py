@@ -18,6 +18,31 @@ def provider_peg(info):
     return trailing if trailing is not None else number(info.get('pegRatio'))
 
 
+def price_history(frame, completed):
+    tail=frame.iloc[-1000:]
+    if len(tail)<300 or list(tail.index.date)!=[d.date() for d in completed.index[-len(tail):]]:
+        raise ValueError('300 complete consecutive exchange sessions required')
+    if 'Adj Close' not in tail or tail['Adj Close'].isna().any():
+        raise ValueError('Adjusted close missing; no synthetic repair')
+    rebase=float(tail.iloc[-1].Close/tail.iloc[-1]['Adj Close'])
+    output=[]
+    for stamp,row in tail.iterrows():
+        factor=float(row['Adj Close']/row.Close)*rebase
+        values={k.lower():number(float(row[k])*factor) for k in ('Open','High','Low','Close')}
+        volume=number(float(row.Volume))
+        if any(v is None or v<=0 for v in values.values()) or volume is None or volume<0 or volume!=int(volume):
+            raise ValueError('Invalid adjusted OHLCV')
+        output.append({'date':stamp.date().isoformat(),**values,'volume':int(volume)})
+    return output
+
+
+def financial_series(frame, field):
+    if field not in frame.index:return []
+    values=frame.loc[field].sort_index().dropna()
+    return [{'period':stamp.date().isoformat(),'value':float(value)} for stamp,value in values.items()
+            if stamp.date()<=datetime.now(timezone.utc).date() and number(float(value)) is not None]
+
+
 def sequence(frame, field, count, consecutive_days):
     if field not in frame.index:
         return None
@@ -82,7 +107,7 @@ def collect(symbol, now):
     metrics['stableFcf'] = int(all(v>0 for v in fcf)) if fcf else None
     sec_evidence = None
     sec_error = None
-    if any(metrics.get(k) is None for k in ('fiveYearProfitGrowth','profitGrowthAccelerating')):
+    if any(metrics.get(k) is None for k in ('fiveYearProfitGrowth','profitGrowthAccelerating')) or not financial_series(quarterly,'DilutedEPS'):
         from app.sec_history import supplement, snapshot_supplement
         try:
             cache = os.environ.get('QS_SEC_GROWTH_CACHE','').strip()
@@ -115,9 +140,17 @@ def collect(symbol, now):
         ma200 = float(adjusted.iloc[-200:].mean())
         metrics.update(ma200=ma200, ma50=float(adjusted.iloc[-50:].mean()),
             crossedMa200=int(adjusted.iloc[-2] <= adjusted.iloc[-201:-1].mean() and adjusted.iloc[-1] > ma200))
+    financials={'revenue':financial_series(quarterly,'TotalRevenue') or financial_series(quarterly,'OperatingRevenue'),
+        'operatingIncome':financial_series(quarterly,'OperatingIncome'),
+        'netIncome':financial_series(quarterly,'NetIncome'),'eps':financial_series(quarterly,'DilutedEPS')}
+    for key,values in (sec_evidence or {}).get('financials',{}).items():
+        if not financials.get(key):financials[key]=values
     return {'metrics':metrics, 'industry':info.get('industry'), 'sessionDate':history.index[-1].date().isoformat(),
             'fetchedAt':datetime.now(timezone.utc).isoformat(), 'source':SOURCE,
             'secEvidence':sec_evidence, 'secError':sec_error,
+            'history':price_history(history,completed),
+            'financials':financials,
+            'priceType':'provider_adjusted_rebased_to_last_close',
             'limitations':['current revised provider data, not PIT',
                            'history coverage may be insufficient for 5y/quarterly rules']}
 
@@ -145,8 +178,10 @@ def persist(db, records, now):
             raise ValueError('Invalid collection timestamp')
         for key in KEYS:
             result = evaluate(key, record['metrics'])
+            # Keep the sizeable price/financial history once per equity/batch.
+            stored_record = record if key=='bugatti' else {k:v for k,v in record.items() if k not in ('history','financials','marketData')}
             db.add(ThemeSnapshot(theme_key=key, theme_name=key, ticker=symbol, source=SOURCE,
-                created_at=now, reason=result['status'], payload={**record, 'batch':batch, 'version':1,
+                created_at=now, reason=result['status'], payload={**stored_record, 'batch':batch, 'version':1,
                                                               'evaluation':result}))
     db.add(RefreshRun(job_name='theme_screen', status='success', message=f'{SOURCE}: {len(symbols)} equities, batch {batch}',
                       started_at=now, finished_at=now))
@@ -173,6 +208,8 @@ def main():
     if not set(symbols)<=registered:
         parser.error('Requested tickers must already be registered as supported US stocks')
     records={s:collect(s,datetime.now(timezone.utc)) for s in symbols}
+    from app.market_data import collect_market
+    records[symbols[0]]['marketData']=collect_market(datetime.now(timezone.utc))
     counts={k:{state:sum(evaluate(k,r['metrics'])['status']==state for r in records.values())
                for state in ('pass','fail','unknown')} for k in KEYS}
     if args.write:

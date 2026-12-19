@@ -6,3 +6,5 @@ alembic==1.14.0
 psycopg[binary]==3.3.4
 pydantic-settings==2.6.1
 python-dotenv==1.0.1
+pandas-market-calendars==5.1.1
+

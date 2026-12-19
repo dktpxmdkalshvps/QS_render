@@ -4,7 +4,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend' if (ROOT/'backend').is_dir() else ROOT))
 import unittest
 from datetime import date
-from app.sec_history import growth_metrics, canonical, snapshot_supplement
+from app.sec_history import growth_metrics, canonical, snapshot_supplement, quarterly_financials
 import json, gzip, hashlib, tempfile
 from datetime import datetime,timedelta,timezone
 
@@ -19,6 +19,15 @@ def document(income=None,operating=None):
 
 
 class SecHistoryTests(unittest.TestCase):
+    def test_eps_uses_per_share_units_and_is_not_derived_by_subtraction(self):
+        facts=document()
+        facts['facts']['us-gaap']['EarningsPerShareDiluted']={'units':{'USD/shares':[
+            fact('2025-07-01','2025-09-30',2.,'2025-11-01'),
+            fact('2025-01-01','2025-09-30',5.,'2025-11-01'),
+            fact('2025-01-01','2025-12-31',9.,'2026-02-01','10-K')]}}
+        rows=quarterly_financials(facts,date(2026,3,1))['eps']
+        self.assertEqual([r['value'] for r in rows],[2.])
+        self.assertFalse(any(r['derived'] for r in rows))
     def test_compressed_snapshot_mapping_hash_and_freshness(self):
         now=datetime.now(timezone.utc)
         facts={'cik':123,**document()}
