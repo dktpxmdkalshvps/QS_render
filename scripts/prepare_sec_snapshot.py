@@ -33,9 +33,11 @@ def main():
             raise ValueError('Official issuer mapping mismatch')
         gaap=facts.get('facts',{}).get('us-gaap',{})
         cutoff=f'{datetime.now(timezone.utc).year-9}-01-01'
+        tags=('NetIncomeLoss','OperatingIncomeLoss','RevenueFromContractWithCustomerExcludingAssessedTax',
+              'Revenues','SalesRevenueNet','RevenueFromContractWithCustomerIncludingAssessedTax','EarningsPerShareDiluted')
         thin={'cik':cik,'entityName':facts.get('entityName'),'facts':{'us-gaap':{
-            tag:{'units':{'USD':[r for r in gaap.get(tag,{}).get('units',{}).get('USD',[]) if r.get('start','')>=cutoff]}}
-            for tag in ('NetIncomeLoss','OperatingIncomeLoss')}}}
+            tag:{'units':{unit:[r for r in gaap.get(tag,{}).get('units',{}).get(unit,[]) if r.get('start','')>=cutoff]
+                         for unit in ('USD','USD/shares')}} for tag in tags}}}
         return symbol,{'cik':cik,'officialTickers':sub['tickers'],'companyfactsSource':source,
             'submissionsSource':subs,'facts':thin,
             'extractSha256':hashlib.sha256(json.dumps(thin,sort_keys=True).encode()).hexdigest()}

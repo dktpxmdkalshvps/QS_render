@@ -32,17 +32,17 @@ def _unavailable():
 
 
 @router.get('/market/banner')
-def market_banner():
-    # No authoritative index/FX storage exists yet.
-    return _api_response(dict(indices=[], exchangeRates=[], lastUpdated=None,
-                              dataStatus='unavailable', message=MESSAGE))
+def market_banner(db: Session = Depends(get_db)):
+    from app.market_data import published_market
+    return _api_response(published_market(db,datetime.now(timezone.utc)))
 
 
 @router.get('/market/calendar')
 def market_calendar(days: int = Query(default=10, ge=1, le=60)):
-    # Legacy calendar rows have no source provenance. Never publish seeded
-    # events or invent earnings/FOMC dates to pad a sidebar.
-    return _api_response([])
+    from app.theme_screen import SOURCE
+    if os.environ.get('QS_PUBLIC_THEME_SOURCE','').strip()!=SOURCE:return _api_response([])
+    from app.market_data import calendar_events
+    return _api_response(calendar_events(datetime.now(ZoneInfo('America/New_York')).date(),days))
 
 
 @router.get('/theme/{theme_key}')
@@ -107,6 +107,26 @@ def stock_detail(ticker: str,
     if stock is None or stock.market not in {'NASDAQ', 'NYSE', 'AMEX'}:
         raise HTTPException(404, detail='Unknown supported US stock')
     now = datetime.now(timezone.utc)
+    # Current reviewed snapshots include a complete adjusted history. Preserve
+    # the prior licensed-price path if no theme source has been selected.
+    if os.environ.get('QS_PUBLIC_THEME_SOURCE','').strip():
+        from app.stock_data import load,period_rows
+        from app.price_analysis import indicators
+        stock,payload,stamp=load(db,symbol,now)
+        all_points=indicators(payload['history'])
+        chart=period_rows(all_points,period)
+        last,previous=all_points[-1],all_points[-2]
+        m=payload['metrics']
+        return _api_response(dict(ticker=symbol,name=stock.name,sector=stock.sector,
+            industry=payload.get('industry'),currency='USD',price=last['close'],
+            change=last['close']-previous['close'],changePercent=(last['close']/previous['close']-1)*100,
+            marketCap=m.get('marketCap'),volume=last['volume'],riskScore=None,themeScore=None,
+            **{k:m.get(k) for k in ('per','peg','pbr','roe','revenueGrowth','operatingMargin','debtToEquity','dividendYield')},
+            chartData=chart,financials=payload.get('financials',dict(revenue=[],operatingIncome=[],netIncome=[],eps=[])),
+            source='Yahoo Finance current revised daily history',lastUpdated=stamp.isoformat(),
+            sessionDate=last['date'],priceType=payload.get('priceType'),dataStatus='historical',
+            message='수집된 일봉 기준입니다. 수정주가는 최근 종가에 맞춰 환산했으며 실시간 시세가 아닙니다.',
+            description='이동평균·기술지표·예측은 같은 저장 가격 이력에서 계산합니다.'))
     days = {'1mo':31, '3mo':93, '6mo':186, '1y':366, '2y':732}[period]
     chart = _history(db, symbol, days, now)
     last = chart[-1]
@@ -124,11 +144,25 @@ def stock_detail(ticker: str,
 
 
 @router.get('/analysis/{ticker}/technical')
-def technical_analysis(ticker: str, period: str = '1y'):
-    _unavailable()
+def technical_analysis(ticker: str, period: Literal['1mo','3mo','6mo','1y','2y'] = '1y', db: Session = Depends(get_db)):
+    from app.stock_data import load,period_rows
+    from app.price_analysis import indicators,trading_signal
+    stock,payload,stamp=load(db,ticker,datetime.now(timezone.utc))
+    points=indicators(payload['history'])
+    return _api_response(dict(ticker=stock.ticker,period=period,data=period_rows(points,period),
+        signal=trading_signal(points[-1]),lastUpdated=stamp.isoformat(),
+        source='stored Yahoo adjusted daily history',priceType=payload.get('priceType'),
+        message='가격 기반 규칙 신호입니다. 매매 수익성 검증이나 매수·매도 권고가 아닙니다.'))
 
 
 @router.get('/analysis/{ticker}/forecast')
-def forecast_analysis(ticker: str, model: str = 'both', days: int = Query(default=7, ge=1, le=30)):
-    _unavailable()
+def forecast_analysis(ticker: str, model: Literal['both','arima','drift'] = 'both', days: int = Query(default=7, ge=1, le=30), db: Session = Depends(get_db)):
+    from app.stock_data import load,unavailable
+    from app.price_analysis import forecast
+    stock,payload,stamp=load(db,ticker,datetime.now(timezone.utc))
+    try:
+        result=forecast(stock.ticker,payload['history'],days,model)
+    except (ValueError,OverflowError):
+        unavailable('해당 가격 이력으로 안정적인 예측을 계산할 수 없습니다.')
+    return _api_response({**result,'lastUpdated':stamp.isoformat(),'source':'stored Yahoo adjusted daily history'})
 

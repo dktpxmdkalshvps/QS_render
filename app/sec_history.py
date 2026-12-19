@@ -23,8 +23,8 @@ def sec_json(path):
     return json.loads(raw), {'url':url,'sha256':hashlib.sha256(raw).hexdigest()}
 
 
-def canonical(facts, concept, today):
-    rows=facts.get('facts',{}).get('us-gaap',{}).get(concept,{}).get('units',{}).get('USD',[])
+def canonical(facts, concept, today, unit='USD'):
+    rows=facts.get('facts',{}).get('us-gaap',{}).get(concept,{}).get('units',{}).get(unit,[])
     grouped={}
     for row in rows:
         if row.get('form') not in ('10-K','10-K/A','10-Q','10-Q/A') or number(row.get('val')) is None:
@@ -64,17 +64,15 @@ def tail(rows, count, minimum, maximum, stale_days, today):
     return result
 
 
-def growth_metrics(facts,today):
-    income=canonical(facts,'NetIncomeLoss',today)
-    annual=tail([r for r in income if 330<=r['duration']<=400],6,330,400,550,today)
-    operating=canonical(facts,'OperatingIncomeLoss',today)
+def quarter_rows(facts,concept,today,unit='USD'):
+    operating=canonical(facts,concept,today,unit)
     quarter=[r for r in operating if 65<=r['duration']<=115]
     # Q4 may be disclosed only as FY minus nine-month YTD. Use the same
     # taxonomy, currency, fiscal start, and a nearby published 9m observation.
-    for full in operating:
+    for full in (operating if unit=='USD' else []):
         if not 330<=full['duration']<=400:
             continue
-        published_then=canonical(facts,'OperatingIncomeLoss',full['filed'])
+        published_then=canonical(facts,concept,full['filed'],unit)
         current={(r['start'],r['end']):r for r in operating}
         candidates=[r for r in published_then if r['start']==full['start'] and 240<=r['duration']<=300
                     and 65<=(full['end']-r['end']).days<=115
@@ -87,6 +85,34 @@ def growth_metrics(facts,today):
                 'duration':(full['end']-nine['end']).days-1,'derived':True,
                 'annualValue':full['value'],'nineMonthValue':nine['value'],
                 'nineMonthFiled':nine['filed']})
+    return quarter,operating
+
+
+def quarterly_financials(facts,today):
+    definitions={'revenue':(['RevenueFromContractWithCustomerExcludingAssessedTax','Revenues','SalesRevenueNet','RevenueFromContractWithCustomerIncludingAssessedTax'],'USD'),
+        'operatingIncome':(['OperatingIncomeLoss'],'USD'),'netIncome':(['NetIncomeLoss'],'USD'),
+        'eps':(['EarningsPerShareDiluted'],'USD/shares')}
+    result={}
+    for name,(concepts,unit) in definitions.items():
+        result[name]=[]
+        for concept in concepts:
+            rows,_=quarter_rows(facts,concept,today,unit)
+            selected={}
+            for row in rows:
+                if row['end'] not in selected or row['filed']>selected[row['end']]['filed']:
+                    selected[row['end']]=row
+            rows=[selected[end] for end in sorted(selected)][-5:]
+            if rows and (today-rows[-1]['end']).days<=210:
+                result[name]=[{'period':r['end'].isoformat(),'value':r['value'],'source':'SEC '+concept,
+                    'filed':r['filed'].isoformat(),'derived':r['derived']} for r in rows]
+                break
+    return result
+
+
+def growth_metrics(facts,today):
+    income=canonical(facts,'NetIncomeLoss',today)
+    annual=tail([r for r in income if 330<=r['duration']<=400],6,330,400,550,today)
+    quarter,operating=quarter_rows(facts,'OperatingIncomeLoss',today)
     quarters=tail(quarter,7,65,115,210,today)
     if quarters and quarters[-1]['end'] != max(r['end'] for r in operating):
         quarters=None  # Do not fall back to old quarters when latest FY/Q is unresolvable.
@@ -103,6 +129,7 @@ def growth_metrics(facts,today):
     def evidence(rows):
         return [{k:v.isoformat() if isinstance(v,date) else v for k,v in r.items()} for r in rows or []]
     return metrics, {'annualNetIncome':evidence(annual),'quarterlyOperatingIncome':evidence(quarters),
+                     'financials':quarterly_financials(facts,today),
                      'note':'latest filed observations; Q4 derived as FY minus 9m where stated; not PIT'}
 
 
