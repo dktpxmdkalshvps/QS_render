@@ -46,14 +46,12 @@ def market_calendar(days: int = Query(default=10, ge=1, le=60)):
 
 
 @router.get('/theme/{theme_key}')
-def theme(theme_key: str):
+def theme(theme_key: str, db: Session = Depends(get_db)):
     if theme_key not in THEME_KEYS:
         raise HTTPException(404, detail='Unknown theme')
-    # Existing theme snapshots are portfolio seeds; the ingestion pipeline only
-    # supplies prices, not verified fundamentals or screening eligibility.
-    return _api_response(dict(theme=theme_key, stocks=[], totalCount=0,
-                              filteredCount=0, lastUpdated=None,
-                              dataStatus='unavailable', message=MESSAGE))
+    from app.theme_screen import theme_response
+    return _api_response(theme_response(db, theme_key, datetime.now(timezone.utc),
+                         os.environ.get('QS_PUBLIC_THEME_SOURCE', '').strip()))
 
 
 def _instant(value):
@@ -133,3 +131,4 @@ def technical_analysis(ticker: str, period: str = '1y'):
 @router.get('/analysis/{ticker}/forecast')
 def forecast_analysis(ticker: str, model: str = 'both', days: int = Query(default=7, ge=1, le=30)):
     _unavailable()
+
