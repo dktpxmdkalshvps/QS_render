@@ -6,6 +6,16 @@ from app.models import ThemeSnapshot
 from app.theme_screen import SOURCE,number
 
 
+def get_market_db():
+    # A disabled publisher remains independent of DB availability. Read-only
+    # health/preflight checks must not open a session just to return no data.
+    if os.environ.get('QS_PUBLIC_THEME_SOURCE','').strip()!=SOURCE:
+        yield None
+        return
+    from app.database import get_db
+    yield from get_db()
+
+
 def collect_market(now):
     import yfinance as yf
     import pandas_market_calendars as mcal

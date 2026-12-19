@@ -103,6 +103,8 @@ class DetailHTTPTests(unittest.TestCase):
         def override():
             with Session(self.engine) as db:yield db
         app.dependency_overrides[get_db]=override
+        from app.market_data import get_market_db
+        app.dependency_overrides[get_market_db]=override
         self.env=patch.dict(os.environ,{'QS_PUBLIC_THEME_SOURCE':SOURCE});self.env.start()
         self.client=TestClient(app)
 
@@ -127,6 +129,16 @@ class DetailHTTPTests(unittest.TestCase):
         for key in ('ma5','ma20','ma60','rsi','macd','macd_signal','macd_hist','bb_upper','bb_lower'):
             self.assertIsNotNone(last[key])
         self.assertEqual(len(data['signal']['details']),4)
+
+    def test_market_banner_reads_actual_selected_snapshot_contract(self):
+        self.assertEqual(self.client.get('/market/banner').json()['data']['indices'],[])
+        with Session(self.engine) as db:
+            row=db.query(ThemeSnapshot).first()
+            row.payload={**row.payload,'marketData':{'indices':[{'symbol':'TEST','name':'Test fixture',
+                'price':100,'change':1,'changePercent':1}],'exchangeRates':[],'lastUpdated':self.now.isoformat()}}
+            db.commit()
+        data=self.client.get('/market/banner').json()['data']
+        self.assertEqual(data['indices'][0]['price'],100)
 
     def test_forecast_contract_has_seven_exchange_sessions_and_honest_models(self):
         r=self.client.get('/analysis/TEST/forecast?model=both&days=7')

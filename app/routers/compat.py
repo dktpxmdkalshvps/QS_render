@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Stock
 from app.schemas import ApiResponse
+from app.market_data import get_market_db
 
 router = APIRouter(tags=['frontend-compat'])
 MESSAGE = '검증된 데이터가 아직 없습니다. 샘플 데이터는 표시하지 않습니다.'
@@ -32,7 +33,7 @@ def _unavailable():
 
 
 @router.get('/market/banner')
-def market_banner(db: Session = Depends(get_db)):
+def market_banner(db: Session = Depends(get_market_db)):
     from app.market_data import published_market
     return _api_response(published_market(db,datetime.now(timezone.utc)))
 
