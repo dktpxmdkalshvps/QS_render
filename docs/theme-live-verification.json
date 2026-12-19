@@ -1,0 +1,65 @@
+{
+  "source": "yahoo_theme_v1",
+  "symbols": [
+    "AAPL",
+    "KO"
+  ],
+  "duplicate_replay_wrote": false,
+  "snapshot_rows": 18,
+  "themes": {
+    "undervalued_growth": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "growth_momentum": {
+      "totalCount": 0,
+      "evaluatedCount": 0,
+      "missingCount": 2,
+      "dataStatus": "unavailable"
+    },
+    "safe_growth": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "deep_value": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "high_roe": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "breakout": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "bugatti": {
+      "totalCount": 0,
+      "evaluatedCount": 0,
+      "missingCount": 2,
+      "dataStatus": "unavailable"
+    },
+    "dividend": {
+      "totalCount": 0,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    },
+    "dividend_aristocrat": {
+      "totalCount": 2,
+      "evaluatedCount": 2,
+      "missingCount": 0,
+      "dataStatus": "historical"
+    }
+  }
+}
