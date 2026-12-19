@@ -150,9 +150,13 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--symbols', help='Comma-separated tickers; default: all registered US stocks')
     parser.add_argument('--write', action='store_true')
+    parser.add_argument('--expect-database', help='Fail before collection if the configured database name differs')
     args=parser.parse_args()
     from app.database import SessionLocal
+    from app.database import engine
     from app.models import Stock
+    if args.expect_database and engine.url.database != args.expect_database:
+        parser.error('Configured database differs from the explicitly expected target')
     with SessionLocal() as db:
         registered=set(db.scalars(select(Stock.ticker).where(Stock.market.in_(['NASDAQ','NYSE','AMEX']))))
     symbols=args.symbols.split(',') if args.symbols else sorted(registered)
