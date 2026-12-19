@@ -4,7 +4,9 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend' if (ROOT/'backend').is_dir() else ROOT))
 import unittest
 from datetime import date
-from app.sec_history import growth_metrics, canonical
+from app.sec_history import growth_metrics, canonical, snapshot_supplement
+import json, gzip, hashlib, tempfile
+from datetime import datetime,timedelta,timezone
 
 
 def fact(start,end,value,filed,form='10-Q'):
@@ -17,6 +19,20 @@ def document(income=None,operating=None):
 
 
 class SecHistoryTests(unittest.TestCase):
+    def test_compressed_snapshot_mapping_hash_and_freshness(self):
+        now=datetime.now(timezone.utc)
+        facts={'cik':123,**document()}
+        entry={'cik':123,'facts':facts,'officialTickers':['TEST'],
+            'companyfactsSource':{'url':'https://data.sec.gov/api/xbrl/companyfacts/CIK0000000123.json'},
+            'submissionsSource':{},'extractSha256':hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()}
+        obj={'fetchedAt':now.isoformat(),'companies':{'TEST':entry}}
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'snapshot.json.gz'
+            def write():path.write_bytes(gzip.compress(json.dumps(obj).encode()))
+            write();self.assertEqual(snapshot_supplement(path,'TEST',now)[0],{})
+            with self.assertRaises(ValueError):snapshot_supplement(path,'TEST',now+timedelta(hours=73))
+            entry['extractSha256']='invalid';write()
+            with self.assertRaises(ValueError):snapshot_supplement(path,'TEST',now)
     def test_six_annual_values_required_and_future_filings_ignored(self):
         rows=[fact(f'{y}-01-01',f'{y}-12-31',y-2000,f'{y+1}-02-01','10-K') for y in range(2020,2026)]
         metrics,evidence=growth_metrics(document(rows),date(2026,3,1))

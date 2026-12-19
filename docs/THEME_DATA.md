@@ -67,6 +67,8 @@ close with source timestamp, not real-time. Unknown values remain null.
 - Percentages: ROE, revenue growth, margin and dividend yield use percentage
   points. Yahoo debtToEquity is already in percentage points. Dividend yield is
   trailing annual dividend rate / last daily close, avoiding provider unit drift.
+- PEG uses provider trailingPegRatio when present and falls back to its pegRatio
+  field. It is not invented from another growth series. A missing PEG stays unknown.
 - Five consecutive earnings increases require six annual observations; three
   positive, accelerating YoY quarterly operating-profit growth rates require
   seven consecutive quarters and positive comparable profit bases.
@@ -81,6 +83,13 @@ close with source timestamp, not real-time. Unknown values remain null.
   Official API documentation: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
   Requests are sequential with a 0.25-second pause. `QS_SEC_USER_AGENT` can override
   the project URL identity. No API key, subscription or paid resource is needed.
+  If runtime SEC requests return HTTP errors (as observed on Render), set
+  `QS_SEC_GROWTH_CACHE=data/sec-growth-2026-12-19.json.gz` to use the checked-in
+  public SEC extract collected from those official APIs outside the runtime.
+  It includes issuer/ticker checks, original response URL/hashes, extract hashes
+  and reported observations. Growth flags are recomputed, not hand-entered.
+  Snapshots expire after 72h and must be recollected before later ingestion;
+  expired/mismatched snapshots leave missing fields unknown.
 - Stable cash flow means three completed annual FCF values >0. Deep value net
   cash means reported cash minus debt >0.
 - Breakout requires an actual latest-session upward crossing of adjusted 200MA
