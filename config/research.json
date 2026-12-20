@@ -1,0 +1,21 @@
+{
+  "version": "0.4",
+  "universe": "SP500",
+  "universe_mode": "forward_current_membership",
+  "provider": "alpaca",
+  "feed": "sip",
+  "currency": "USD",
+  "official_signal": {"frequency": "daily", "timezone": "America/New_York", "after_close_minutes": 90},
+  "signal": {"primary": "E2", "windows": [20, 60], "weights": [0.5, 0.5], "winsor_percentiles": [1, 99], "top_fraction": 0.1},
+  "risk": {"price_min": 5, "adv20_min": 20000000, "max_missing_60": 2, "rv_percentile_max": 90, "drawdown60_max": 0.3},
+  "horizons": [1, 5, 20],
+  "costs_bps_oneway": [0, 10, 20],
+  "n_trials_declared": null,
+  "promotion": {"ic_ci_lower_min": null, "excess_return_ci_lower_min_bp": null, "mdd_worse_than_benchmark_max": null, "min_regime_sign_consistency": null, "min_forward_obs_days": null, "min_effective_sample": null, "max_drift_vs_dev": null},
+  "enabled_arms": ["A"],
+  "llm_enabled": false,
+  "intraday_enabled": false,
+  "telegram_enabled": false,
+  "publication_mode": "research_only",
+  "private_access_required": true
+}

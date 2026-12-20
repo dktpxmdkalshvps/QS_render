@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.read_only import ReadOnlyHTTPMiddleware
-from app.routers import calendar, compat, health, refresh_runs, stocks, themes
+from app.routers import calendar, compat, health, refresh_runs, stocks, themes, research
 from app.database import engine
 from app.schema_check import assert_runtime_schema
 
@@ -39,6 +39,7 @@ app.include_router(themes.router)
 app.include_router(calendar.router)
 app.include_router(refresh_runs.router)
 app.include_router(compat.router)
+app.include_router(research.router)
 
 
 @app.get('/')
@@ -49,3 +50,4 @@ def root() -> dict[str, str]:
         'docs': '/docs',
         'health': '/health',
     }
+
