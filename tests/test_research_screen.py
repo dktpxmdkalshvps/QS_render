@@ -71,3 +71,12 @@ def test_readiness_route_has_no_private_results():
     assert body['asof'] is None and body['data_source'] is None
     assert body['candidate_rows']==[] and body['arm']=='A'
     assert body['disclaimer'].startswith('실험용 연구 출력입니다.')
+
+def test_flat_volume_does_not_disable_price_hypothesis():
+    data=records()
+    for record in data:
+        for bar in record['bars']:bar['volume']=1_000_000
+    rows=screen(data,load_config())
+    assert all(row['scores']['E2'] is not None for row in rows)
+    assert all(row['scores']['E3'] is None for row in rows)
+    assert sum(row['candidate'] for row in rows)==2

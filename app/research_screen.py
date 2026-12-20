@@ -107,15 +107,23 @@ def screen(records,config):
         return rows
     try:
         z20=zscores([r['features']['r20'] for r in eligible],percentiles=pct);z60=zscores([r['features']['r60'] for r in eligible],percentiles=pct)
-        zv=zscores([r['features']['v'] for r in eligible],percentiles=pct)
-        e2=[weights[0]*a+weights[1]*b for a,b in zip(z20,z60)];e2z=zscores(e2,percentiles=pct);e3z=zscores(zv,percentiles=pct)
+        e2=[weights[0]*a+weights[1]*b for a,b in zip(z20,z60)]
+        e2z=zscores(e2,percentiles=pct)
     except ValueError:
         for r in eligible:r['reason_codes']=['DEGENERATE_CROSS_SECTION']
         return rows
+    # A degenerate volume hypothesis must not suppress the independent E2 arm.
+    try:
+        zv=zscores([r['features']['v'] for r in eligible],percentiles=pct)
+        e3z=zscores(zv,percentiles=pct)
+    except ValueError:
+        zv=e3z=[None]*len(eligible)
     rv_cutoff=quantile([r['features']['rv20'] for r in eligible],config['risk']['rv_percentile_max']/100)
     for i,row in enumerate(eligible):
         row['features'].update(z20=z20[i],z60=z60[i],zv=zv[i])
-        row['scores']={'E0':None,'E1':row['features']['r20'],'E2':e2[i],'E3':zv[i],'E4':.5*e2z[i]+.5*e3z[i]}
+        row['scores']={'E0':None,'E1':row['features']['r20'],'E2':e2[i],'E3':zv[i],
+            'E4':.5*e2z[i]+.5*e3z[i] if e3z[i] is not None else None}
+        if zv[i] is None:row['unavailable_signals']=['E3','E4']
         row['filter_trace']['rv20']=trace(row['features']['rv20'],rv_cutoff,row['features']['rv20']<=rv_cutoff,'R1_VOLATILITY')
         row['filter_trace']['dd60']=trace(row['features']['dd60'],config['risk']['drawdown60_max'],row['features']['dd60']<=config['risk']['drawdown60_max'],'R1_DRAWDOWN')
         failed=[v['code'] for v in row['filter_trace'].values() if v['pass'] is False]
