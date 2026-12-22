@@ -1,0 +1,13 @@
+# NASDAQ-100 scanner
+
+A read-only descriptive scanner inspired by the supplied dashboard. Separate from E2's cross-sectional return score and experimental promotion gates. No orders, LLM, database writes or network during HTTP. Current roster is a secondary Wikipedia observation; the official Nasdaq anonymous weighting page did not expose its full roster and the Nasdaq JSON endpoint returned 503. This is not PIT membership.
+
+Volume Z uses current volume minus the previous 20 completed sessions' mean, divided by population std (current session excluded). Default threshold .6; price floor $5; default average dollar-volume $20m. Dollar volume is provider close × volume, not actual trade-by-trade turnover, institutional flow or market-cap turnover. Investor-type flow and historical market-cap turnover are not available and are not fabricated.
+
+Outcome entry: next session adjusted open; exit: fifth session adjusted close. Five complete future sessions required, no filling. Equalweight current-roster benchmark needs price coverage for at least 95% of the declared securities; independent of scanner/Z eligibility. Strategy pays twice the selected one-way cost; benchmark cost 0bp, explicitly disclosed. Statistics cover the last 252 signal sessions through selected asof; their retrospective evaluation endpoint is latestSession and can include prices after selected asof. They are not information available on the signal date. Overlapping stock-day observations are not independent trades or a portfolio backtest.
+
+GET /scanner/nasdaq100: asof YYYY-MM-DD (default latest completed), z_min [-5,10] (default .6), adv_min USD [0,1e10] (default 20m), cost_bps one-way [0,100] (default10), above_ma bool (default false), ticker optional. Returns metadata/coverage/errors, candidate rows, five-day summary, non-overlapping threshold matrix, and selected 60-session OHLCV. Missing performance stays null. Publication requires existing QS_PUBLIC_THEME_SOURCE=yahoo_theme_v1. No new credential in browser. Snapshot older than96h is visibly marked stale; no automatic scheduling is claimed.
+
+Collector: install requirements-collector.txt, then python scripts/collect_nasdaq_scanner.py --roster data/nasdaq100-roster.json. Serial requests; first provider rate limit cancels queued work. Never rotates credentials/IPs or retries a provider block. Atomically replaces a local gzip snapshot; manual deployment/review required. No DB import.
+
+Initial 2026-12-22 collection: 32/101 securities succeeded, 69 rate-limited. This partial set must not be represented as full NASDAQ-100; benchmark-based statistics intentionally remain unavailable. User decision on publishing the partial preview is pending. No production deployment or DB mutation.
