@@ -4,7 +4,6 @@ Usage: python scripts/collect_nasdaq_scanner.py --roster data/nasdaq100-roster.j
 No DB mutations, credential requirements or request-time external calls.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor,as_completed
 from datetime import datetime,timezone
 import gzip,json,math
 from pathlib import Path
@@ -34,16 +33,16 @@ def main():
     schedule=mcal.get_calendar('NASDAQ').schedule(start_date=f'{now.year-4}-01-01',end_date=now.date())
     sessions=[t.date().isoformat() for t in schedule[schedule.market_close<=now].index]
     good={};errors={}
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        futures={pool.submit(collect_one,m,set(sessions)):m['ticker'] for m in roster['members']}
-        for f in as_completed(futures):
-            ticker=futures[f]
-            try:key,value=f.result();good[key]=value
-            except Exception as exc:
-                errors[ticker]='NOT_REQUESTED_RATE_LIMIT' if f.cancelled() else type(exc).__name__
-                if type(exc).__name__=='YFRateLimitError':
-                    for pending in futures:
-                        if pending is not f:pending.cancel()
+    members=roster['members']
+    for index,member in enumerate(members):
+        ticker=member['ticker']
+        try:
+            key,value=collect_one(member,set(sessions));good[key]=value
+        except Exception as exc:
+            errors[ticker]=type(exc).__name__
+            if type(exc).__name__=='YFRateLimitError':
+                for remaining in members[index+1:]:errors[remaining['ticker']]='NOT_REQUESTED_RATE_LIMIT'
+                break
     if not good:raise RuntimeError('No prices collected; existing snapshot unchanged')
     snapshot={'version':1,'source':'yahoo_daily_current_ndx_v1','fetchedAt':now.isoformat(),
               'sessions':sessions,'roster':roster,'securities':good,'errors':errors}
