@@ -5,16 +5,20 @@ import math
 import sqlite3
 from statistics import fmean
 from app.research_screen import DISCLAIMER
+from app.sp500_collect import sessions_at
 
 
-def read_scan(path, asof=None, z_min=.6, adv_min=20_000_000, cost_bps=10, above_ma=False, ticker=None):
+def read_scan(path, asof=None, z_min=.6, adv_min=20_000_000, cost_bps=10, above_ma=False, ticker=None, now=None):
     with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as db:
         db.row_factory = sqlite3.Row
         meta = json.loads(db.execute("SELECT value FROM metadata WHERE key='snapshot'").fetchone()[0])
         if meta['version'] != 1 or meta['source'] != 'alpaca_sip_adjusted':
             raise ValueError('Unsupported snapshot')
         days = meta['sessions']
-        asof = asof or days[-1]
+        actual_latest = db.execute('SELECT MAX(day) FROM bars').fetchone()[0]
+        if actual_latest is None:
+            raise ValueError('Empty snapshot')
+        asof = asof or actual_latest
         if asof not in days:
             raise ValueError('제공된 거래일 중 기준일을 선택하세요.')
         members = {m['ticker']:m for m in meta['roster']['members']}
@@ -71,10 +75,18 @@ def read_scan(path, asof=None, z_min=.6, adv_min=20_000_000, cost_bps=10, above_
                 chart.append(dict(date=b['day'],open=b['o'],high=b['h'],low=b['l'],close=b['c'],
                                   rawClose=b['raw'],volume=b['v'],dollarVolume=b['raw']*b['rawv']))
         fetched = datetime.fromisoformat(meta['fetchedAt'])
-        stale = datetime.now(timezone.utc)-fetched > timedelta(hours=96)
+        now = now or datetime.now(timezone.utc)
+        expected_latest = sessions_at(now, lookback_days=14)[-1]
+        if fetched.tzinfo is None:
+            raise ValueError('Invalid snapshot timestamp')
+        freshness_reason = ('future_snapshot' if fetched > now else
+                            'missing_latest_session' if days[-1] != expected_latest or actual_latest != expected_latest else
+                            'snapshot_age' if now-fetched > timedelta(hours=96) else None)
+        stale = freshness_reason is not None
         return dict(disclaimer=DISCLAIMER,universe='S&P 500',universeMode='current_constituents_not_PIT',
             source=meta['source'],rosterSource=meta['roster']['source'],rosterObservedAt=meta['roster']['observedAt'],
-            asof=asof,latestSession=days[-1],fetchedAt=meta['fetchedAt'],
+            asof=asof,latestSession=actual_latest,expectedLatestSession=expected_latest,
+            freshnessReason=freshness_reason,fetchedAt=meta['fetchedAt'],
             dataStatus='stale' if stale else 'partial' if meta['errors'] or evaluated<expected else 'available',
             expectedCount=expected,collectedCount=expected-len(meta['errors']),evaluatedCount=evaluated,
             errors=meta['errors'],dates=list(reversed(days)),rows=rows,stats=overall,matrix=matrix,

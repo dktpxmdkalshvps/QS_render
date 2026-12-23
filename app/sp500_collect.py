@@ -1,5 +1,6 @@
 """Private, read-only market-data collector. Publish an atomic local SQLite snapshot."""
 import argparse
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -17,12 +18,36 @@ SNAPSHOT = Path(os.environ.get('QS_SP500_SNAPSHOT', '/tmp/qs-sp500/scanner.sqlit
 NY = ZoneInfo('America/New_York')
 
 
-def sessions_at(now):
+SIP_DELAY = timedelta(minutes=16)
+SESSION_SETTLE = timedelta(minutes=20)
+
+
+@lru_cache(maxsize=8)
+def session_closes(local_day, lookback_days):
     import pandas_market_calendars as calendars
+    from datetime import date
+    day = date.fromisoformat(local_day)
     schedule = calendars.get_calendar('NYSE').schedule(
-        start_date=(now - timedelta(days=760)).date(), end_date=now.astimezone(NY).date())
-    complete = schedule[schedule.market_close <= now - timedelta(minutes=20)]
-    return [d.date().isoformat() for d in complete.index][-460:]
+        start_date=day - timedelta(days=lookback_days), end_date=day)
+    return tuple((d.date().isoformat(), close.to_pydatetime())
+                 for d, close in schedule.market_close.items())
+
+
+def sessions_at(now, lookback_days=760):
+    if now.tzinfo is None:
+        raise ValueError('Timezone-aware clock required')
+    closes = session_closes(now.astimezone(NY).date().isoformat(), lookback_days)
+    return [day for day, close in closes if close <= now - SESSION_SETTLE][-460:]
+
+
+def safe_query_end(last_session, now):
+    if now.tzinfo is None:
+        raise ValueError('Timezone-aware clock required')
+    midnight = datetime.fromisoformat(last_session).replace(tzinfo=NY) + timedelta(days=1, seconds=-1)
+    end = min(midnight, now - SIP_DELAY)
+    if end <= datetime.fromisoformat(last_session).replace(tzinfo=NY):
+        raise DataError('Latest session is not yet available')
+    return end
 
 
 def parse_bar(bar):
@@ -33,7 +58,7 @@ def parse_bar(bar):
     return stamp, o,h,l,c,v
 
 
-def build_snapshot(api, roster, sessions, path):
+def build_snapshot(api, roster, sessions, path, now=None):
     if len(sessions) < 252:
         raise DataError('Insufficient exchange calendar')
     members = roster['members']
@@ -49,6 +74,7 @@ def build_snapshot(api, roster, sessions, path):
     try:
         db.executescript("""
         CREATE TABLE bars(ticker TEXT, day TEXT, o REAL,h REAL,l REAL,c REAL,raw REAL,v REAL,rawv REAL, PRIMARY KEY(ticker,day));
+        CREATE INDEX bars_day ON bars(day);
         CREATE TABLE features(ticker TEXT, day TEXT, price REAL,z REAL,ratio REAL,adv REAL,change REAL,ma INTEGER,ret REAL,PRIMARY KEY(ticker,day));
         CREATE INDEX features_day ON features(day);
         CREATE TABLE outcomes(ticker TEXT, day TEXT, ret REAL,PRIMARY KEY(ticker,day));
@@ -58,8 +84,8 @@ def build_snapshot(api, roster, sessions, path):
         """)
         allowed = set(sessions)
         start = sessions[0]
-        # End is exclusive at midnight New York after the last completed session.
-        end = (datetime.fromisoformat(sessions[-1]).replace(tzinfo=NY) + timedelta(days=1)).isoformat()
+        # Free SIP requires end to be at least 15 minutes old, even for daily bars.
+        end = safe_query_end(sessions[-1], now or datetime.now(timezone.utc)).isoformat()
         errors = {}
         for offset in range(0,len(symbols),20):
             batch = symbols[offset:offset+20]
@@ -132,12 +158,13 @@ def main():
         try:
             with sqlite3.connect(f'file:{SNAPSHOT}?mode=ro', uri=True) as db:
                 meta = json.loads(db.execute("SELECT value FROM metadata WHERE key='snapshot'").fetchone()[0])
-            if meta['sessions'][-1] == sessions[-1]:
+                db_latest = db.execute("SELECT MAX(day) FROM bars").fetchone()[0]
+            if db_latest == sessions[-1] and meta['sessions'][-1] == sessions[-1]:
                 age = now - datetime.fromisoformat(meta['fetchedAt'])
                 if not meta['errors'] or age < timedelta(hours=6): return
         except (sqlite3.Error, ValueError, KeyError, TypeError):
             pass
-    meta = build_snapshot(AlpacaData(),json.loads(ROSTER.read_text()),sessions,SNAPSHOT)
+    meta = build_snapshot(AlpacaData(),json.loads(ROSTER.read_text()),sessions,SNAPSHOT,now)
     print(json.dumps({'event':'sp500_snapshot_complete','session':sessions[-1],
                       'missing':len(meta['errors']),'expected':len(meta['roster']['members'])}),flush=True)
 

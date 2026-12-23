@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from fastapi import HTTPException
 from app.alpaca_data import AlpacaData, DataError
-from app.sp500_collect import build_snapshot
+from app.sp500_collect import build_snapshot, sessions_at, safe_query_end
 from app.sp500_scanner import read_scan
 from app.routers.sp500 import authorize
 
@@ -23,6 +23,41 @@ class FakeData:
 
 
 class AlpacaTests(unittest.TestCase):
+    def test_sip_delay_and_exchange_calendar(self):
+        # NYSE early close, Thanksgiving Friday, 13:00 ET = 18:00 UTC.
+        before = datetime(2025,11,28,18,19,tzinfo=timezone.utc)
+        ready = datetime(2025,11,28,18,20,tzinfo=timezone.utc)
+        self.assertEqual(sessions_at(before)[-1], '2025-11-26')
+        self.assertEqual(sessions_at(ready)[-1], '2025-11-28')
+        self.assertLessEqual(safe_query_end('2025-11-28',ready), ready-timedelta(minutes=15))
+        self.assertEqual(sessions_at(datetime(2025,11,29,22,tzinfo=timezone.utc))[-1], '2025-11-28')
+        historical = safe_query_end('2025-11-26',ready)
+        self.assertEqual(historical.isoformat(),'2025-11-26T23:59:59-05:00')
+        with self.assertRaises(ValueError): sessions_at(datetime(2025,11,28))
+
+    def test_fresh_timestamp_cannot_hide_missing_latest_session(self):
+        import sqlite3
+        day=datetime(2025,1,1,tzinfo=timezone.utc); days=[]
+        while len(days)<280:
+            if day.weekday()<5: days.append(day.date().isoformat())
+            day+=timedelta(days=1)
+        roster={'source':'test','observedAt':'test','members':[{'ticker':s,'name':s} for s in ['A','B']]}
+        now=datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'scan.sqlite3'
+            build_snapshot(FakeData(),roster,days,path)
+            now=datetime.now(timezone.utc)
+            with patch('app.sp500_scanner.sessions_at',return_value=[days[-1]]):
+                self.assertEqual(read_scan(path,now=now)['dataStatus'],'available')
+                with sqlite3.connect(path) as db:
+                    db.execute('DELETE FROM bars WHERE day=?',(days[-1],))
+                result=read_scan(path,now=now)
+                self.assertEqual(result['dataStatus'],'stale')
+                self.assertEqual(result['freshnessReason'],'missing_latest_session')
+                self.assertEqual(result['latestSession'],days[-2])
+            with patch('app.sp500_scanner.sessions_at',return_value=['2099-01-01']):
+                self.assertEqual(read_scan(path,now=now)['freshnessReason'],'missing_latest_session')
+
     def test_auth_fails_closed(self):
         with patch.dict(os.environ, {'QS_SP500_PRIVATE_TOKEN':''}):
             with self.assertRaises(HTTPException) as ctx: authorize('Bearer anything')
