@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Web startup must not change the schema. Run reviewed migrations separately,
-# after identifying the target and verifying backup/restore evidence.
+# One collector per service process, never one per gunicorn worker.
+# A private token is required before accessing licensed market data.
+QS_SP500_PRIVATE_TOKEN="${QS_SP500_PRIVATE_TOKEN:-}"
+if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRIVATE_TOKEN} -ge 32 ]] 2>/dev/null; then
+  (
+    while true; do
+      python -m app.sp500_collect --if-due || echo 'sp500 collector failed; retrying later' >&2
+      sleep 1800
+    done
+  ) &
+fi
 python --version
 exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker --bind "0.0.0.0:${PORT:-10000}" --workers "${WEB_CONCURRENCY:-2}" --timeout 120
