@@ -44,8 +44,8 @@ class AlpacaData:
                 raise DataError('Alpaca market data connection failed: ' + type(exc).__name__) from None
         raise DataError('Alpaca rate limit')
 
-    def bars(self, symbols, start, end, adjustment):
-        params = dict(symbols=','.join(symbols), timeframe='1Day', start=start,
+    def bars(self, symbols, start, end, adjustment, *, timeframe='1Day'):
+        params = dict(symbols=','.join(symbols), timeframe=timeframe, start=start,
                       end=end, adjustment=adjustment, feed='sip', limit=10000, sort='asc')
         seen = set()
         while True:
