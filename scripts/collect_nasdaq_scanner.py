@@ -5,13 +5,18 @@ No DB mutations, credential requirements or request-time external calls.
 """
 import argparse
 from datetime import datetime,timezone
-import gzip,json,math
+import gzip,json
 from pathlib import Path
+import sys
 import pandas_market_calendars as mcal
-import yfinance as yf
+
+# Support the documented direct invocation from the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.ohlcv import validate_bar
 
 
 def collect_one(member,completed):
+    import yfinance as yf
     ticker=member['ticker']
     frame=yf.Ticker(ticker.replace('.','-')).history(period='3y',auto_adjust=False,raise_errors=True)
     frame=frame[[d.date().isoformat() in completed for d in frame.index]]
@@ -20,8 +25,7 @@ def collect_one(member,completed):
         factor=float(row['Adj Close']/row['Close'])
         bar={'date':stamp.date().isoformat(),'rawClose':float(row['Close']),
              'volume':int(row['Volume']),**{key.lower():float(row[key])*factor for key in ('Open','High','Low','Close')}}
-        if not all(math.isfinite(v) and v>=0 for k,v in bar.items() if k!='date') or min(bar[k] for k in ('open','high','low','close','rawClose'))<=0:
-            raise ValueError('Invalid OHLCV')
+        validate_bar(bar)
         bars.append(bar)
     if len(bars)<21:raise ValueError('Insufficient history')
     return ticker,{**member,'bars':bars}

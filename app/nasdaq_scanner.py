@@ -5,6 +5,7 @@ import gzip,json,math
 from pathlib import Path
 from statistics import fmean,pstdev
 from app.research_screen import DISCLAIMER
+from app.ohlcv import validate_bar
 
 SNAPSHOT=Path(__file__).resolve().parents[1]/'data/nasdaq100-scanner.json.gz'
 
@@ -18,9 +19,7 @@ def prepare(snapshot):
         previous=None
         for b in bars:
             if b['date'] not in positions or (previous is not None and b['date']<=previous):raise ValueError('Invalid session order')
-            nums=[b[k] for k in ('open','high','low','close','rawClose','volume')]
-            if any(isinstance(x,bool) or not isinstance(x,(float,int)) or not math.isfinite(x) for x in nums):raise ValueError('Invalid numeric price')
-            if min(nums[:-1])<=0 or b['volume']<=0 or not b['low']<=min(b['open'],b['close'])<=max(b['open'],b['close'])<=b['high']:raise ValueError('Invalid OHLCV')
+            validate_bar(b)
             previous=b['date']
         for b in bars:
             d=b['date'];i=positions[d]

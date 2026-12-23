@@ -11,6 +11,38 @@ def fixture():
             'sessions':sessions,'roster':{'members':members,'source':'test-only','observedAt':'test-only'},'securities':securities,'errors':{}}
 
 class NasdaqScannerTests(unittest.TestCase):
+    def test_shared_ohlcv_validation_rejects_invalid_values_and_order(self):
+        from app.ohlcv import validate_bar
+        good=dict(open=100,high=103,low=99,close=101,rawClose=101,volume=1000)
+        validate_bar(good)
+        for change in ({'volume':0},{'volume':float('nan')},{'high':100},
+                       {'low':102},{'rawClose':float('inf')},{'volume':True}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_bar({**good,**change})
+        with self.assertRaises(ValueError): validate_bar({})
+
+    def test_collector_rejects_invalid_bar_before_snapshot(self):
+        import sys, types
+        import pandas as pd
+        from scripts.collect_nasdaq_scanner import collect_one
+        from unittest.mock import patch
+        dates=pd.date_range('2025-01-01',periods=21)
+        frame=pd.DataFrame({'Open':100.,'High':103.,'Low':99.,'Close':101.,
+                            'Adj Close':101.,'Volume':1000},index=dates)
+        class Ticker:
+            def __init__(self,*args): pass
+            def history(self,**kwargs): return frame
+        fake=types.SimpleNamespace(Ticker=Ticker)
+        completed={d.date().isoformat() for d in dates}
+        with patch.dict(sys.modules,{'yfinance':fake}):
+            self.assertEqual(len(collect_one({'ticker':'A'},completed)[1]['bars']),21)
+            for field,value in [('Volume',0),('High',100),('Low',102)]:
+                original=frame[field].iloc[0]
+                frame.loc[dates[0],field]=value
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    collect_one({'ticker':'A'},completed)
+                frame.loc[dates[0],field]=original
+
     def test_prior_volume_window_excludes_current(self):
         s=fixture();d=s['sessions'][50];row=prepare(s)[d][0]
         prior=[b['volume'] for b in s['securities']['T0']['bars'][30:50]]

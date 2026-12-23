@@ -40,7 +40,7 @@ def read_scan(path, asof=None, z_min=.6, adv_min=20_000_000, cost_bps=10, above_
         # Features exist only for the latest 252 sessions in this snapshot.
         history_start = history_days[0]
         counts = [0,0]; total = 0.; worst = None; hits = 0
-        cells = [[0,0,0.,None] for _ in range(20)]
+        cells = [[0,0,0.,None,0] for _ in range(20)]
         query = """SELECT f.price,f.z,f.adv,f.ma,f.ret,b.ret AS benchmark,b.n FROM features f
             LEFT JOIN benchmark b ON b.day=f.day WHERE f.day BETWEEN ? AND ?"""
         for r in db.execute(query,(history_start,asof)):
@@ -51,19 +51,18 @@ def read_scan(path, asof=None, z_min=.6, adv_min=20_000_000, cost_bps=10, above_
             vi = 0 if r['adv']<20e6 else 1 if r['adv']<50e6 else 2 if r['adv']<100e6 else 3
             cell = cells[zi*4+vi]; cell[0] += 1
             if net is not None:
-                cell[1] += 1; cell[2] += net; cell[3] = net if cell[3] is None else min(cell[3],net)
+                cell[1] += 1; cell[2] += net; cell[3] = net if cell[3] is None else min(cell[3],net); cell[4] += net > 0
             if r['z'] >= z_min and r['adv'] >= adv_min:
                 counts[0] += 1
                 if net is not None:
                     counts[1] += 1; total += net; hits += net > 0
                     worst = net if worst is None else min(worst,net)
-        def stats(n,valid,s,w):
+        def stats(n,valid,s,w,positive):
             return dict(signals=n,matured=valid,pendingOrUnavailable=n-valid,
                         meanExcess5Pct=s/valid if valid else None,worstExcess5Pct=w,
-                        hitRatePct=None)
+                        hitRatePct=100*positive/valid if valid else None)
         matrix = [dict(zBand=str(i//4),dollarBand=str(i%4),**stats(*cell)) for i,cell in enumerate(cells)]
-        overall = stats(*counts,total,worst)
-        overall['hitRatePct'] = 100*hits/counts[1] if counts[1] else None
+        overall = stats(*counts,total,worst,hits)
         selected = next((r['ticker'] for r in rows if r['ticker']==ticker),rows[0]['ticker'] if rows else None)
         chart = []
         if selected:

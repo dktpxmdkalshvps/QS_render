@@ -54,6 +54,27 @@ class AlpacaTests(unittest.TestCase):
             with patch.object(api,'page',return_value={'bars':{},'next_page_token':'p'}):
                 with self.assertRaises(DataError): list(api.bars(['A'],'a','b','raw'))
 
+    def test_matrix_hit_rate_uses_only_matured_net_returns(self):
+        import sqlite3
+        day=datetime(2025,1,1,tzinfo=timezone.utc); days=[]
+        while len(days)<280:
+            if day.weekday()<5: days.append(day.date().isoformat())
+            day+=timedelta(days=1)
+        roster={'source':'test','observedAt':'test','members':[{'ticker':s,'name':s} for s in ['A','B']]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'scan.sqlite3'
+            build_snapshot(FakeData(),roster,days,path)
+            with sqlite3.connect(path) as db:
+                db.execute('UPDATE features SET ret=NULL')
+                db.execute('UPDATE features SET z=.5,adv=30000000,ret=CASE ticker WHEN "A" THEN .02 ELSE -.01 END WHERE day=?',(days[-10],))
+                db.execute('UPDATE benchmark SET ret=0,n=2 WHERE day=?',(days[-10],))
+            result=read_scan(path,z_min=0,adv_min=0,cost_bps=10)
+            self.assertEqual(result['stats']['hitRatePct'],50)
+            cell=result['matrix'][5]
+            self.assertEqual(cell['matured'],2)
+            self.assertEqual(cell['hitRatePct'],50)
+            self.assertTrue(any(c['matured']==0 and c['hitRatePct'] is None for c in result['matrix']))
+
     def test_snapshot_scan_and_atomic_failure(self):
         day=datetime(2025,1,1,tzinfo=timezone.utc); days=[]
         while len(days)<280:
