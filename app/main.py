@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.read_only import ReadOnlyHTTPMiddleware
-from app.routers import calendar, compat, health, refresh_runs, stocks, themes, research, scanner
+from app.routers import calendar, compat, health, refresh_runs, stocks, themes, research, scanner, sp500
 from app.database import engine
 from app.schema_check import assert_runtime_schema
 
@@ -41,6 +41,7 @@ app.include_router(refresh_runs.router)
 app.include_router(compat.router)
 app.include_router(research.router)
 app.include_router(scanner.router)
+app.include_router(sp500.router)
 
 
 @app.get('/')
