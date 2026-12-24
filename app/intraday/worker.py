@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, text
 from app.alpaca_data import AlpacaData, DataError
+from app.alpaca_probe import coverage
 from app.sp500_collect import ROSTER, NY
 from .market import (STEP, UTC, aggregate, due, fetch, prior_groups, schedule,
                      summarize, window)
@@ -33,6 +34,8 @@ def collect_day(conn, api, symbols, slots, roster, refresh):
     for stamp in requested:
         count = sum((s, stamp) in data for s in symbols)
         if (len(symbols)-count)*100 > len(symbols)*2:
+            print(json.dumps(dict(event='intraday_rejected', barStart=stamp.isoformat(),
+                                  **coverage(len(symbols), count))), flush=True)
             raise DataError(f'Insufficient coverage {stamp.isoformat()} {count}/{len(symbols)}')
     # Replace each requested slice atomically, including withdrawn records.
     conn.execute(bars.delete().where(bars.c.stamp.in_([t.isoformat() for t in requested])))
@@ -42,6 +45,7 @@ def collect_day(conn, api, symbols, slots, roster, refresh):
 
 
 def publish(conn, sessions, symbols, roster, refresh):
+    report = None
     for minutes in (15, 60):
         slots, history = window(sessions, minutes)
         key = f'latest:{minutes}'
@@ -54,6 +58,11 @@ def publish(conn, sessions, symbols, roster, refresh):
         payload.update(collectedAt=datetime.now(UTC).isoformat(), roster=roster)
         upsert(conn, scans, [dict(minutes=minutes, start=payload['start'], payload=payload)])
         put_state(conn, key, dict(start=payload['start'], roster=roster))
+        if minutes == 15:
+            valid = len(symbols) - len(payload['missing'])
+            report = dict(event='intraday_published', barStart=payload['start'],
+                          scored=len(payload['rows']), **coverage(len(symbols), valid))
+    return report
 
 
 def reconcile(conn, api, symbols, slots, roster, refresh):
@@ -92,7 +101,9 @@ def run(conn, api, symbols, now, refresh=False):
         with conn.begin():
             written += collect_day(conn, api, symbols, slots, roster, refresh)
     with conn.begin():
-        publish(conn, sessions, symbols, roster, refresh or written > 0)
+        report = publish(conn, sessions, symbols, roster, refresh or written > 0)
+    if report:
+        print(json.dumps(report), flush=True)
     complete = [day for day in schedule(now.astimezone(NY).date())
                 if day[-1] + STEP + timedelta(minutes=30) <= now]
     with conn.begin():
@@ -109,10 +120,16 @@ def tick(engine, refresh):
             conn.commit()
         try:
             started = time.monotonic()
-            count = run(conn, AlpacaData(), symbols, datetime.now(UTC), refresh)
-            if count:
-                print(json.dumps(dict(event='intraday_complete', barsWritten=count,
-                                      seconds=round(time.monotonic()-started,2))), flush=True)
+            api = AlpacaData()
+            now = datetime.now(UTC)
+            summary = dict(event='intraday_failed')
+            try:
+                count = run(conn, api, symbols, now, refresh)
+                summary.update(event='intraday_complete', barsWritten=count)
+            finally:
+                if api.http_ms:
+                    summary.update(api.metrics(), elapsedMs=round((time.monotonic()-started)*1000, 2))
+                    print(json.dumps(summary), flush=True)
         finally:
             if engine.dialect.name == 'postgresql':
                 conn.execute(text('SELECT pg_advisory_unlock(7520241501)'))

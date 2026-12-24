@@ -48,3 +48,12 @@ python -m unittest discover -s tests -p test_intraday.py -v
 ```
 
 로컬 검증은 합성 시세와 임시 SQLite를 사용한다. PostgreSQL 16 및 18은 기존 일회용 CI 서비스에서 검증한다. 실시간 구독, 유료 워커, 운영 마이그레이션 및 주문 연동은 포함하지 않는다.
+
+## 운영 통신 및 수집률 확인
+
+`python -m app.alpaca_probe`는 DB 없이 최신 확정 15분봉 한 구간을 실제 SIP로 조회한다. AAPL·MSFT·NVDA를 먼저 요청하고 응답을 검증할 수 있으면 동일한 구간에 전체 목록을 별도로 요청한다. 웹 서비스에서 기존 수집 조건을 충족하면 시작할 때 백그라운드에서 한 번 실행한다. 정상 시 표본 1회, 전체 6회이며 페이지와 재시도에 따라 늘어난다. 실패해도 일봉 루프는 실행된다.
+
+- sip_probe의 phase=universe 행에서 barStart, valid, expected, missing, coveragePct를 확인한다. 한 구간의 제공 범위만 측정하며 워커가 DB에 저장했다는 의미는 없다.
+- httpTotalMs는 HTTP 시도부터 응답 본문 읽기까지의 누적 시간이다. 오류 응답은 예외가 발생할 때까지 측정한다. successP50Ms, successP95Ms는 성공 요청만 집계하며 elapsedMs에는 재시도 대기와 검증도 포함된다. 한 번의 소수 요청에서 장기 지연 분포를 추정하지 않는다.
+- 인증 또는 전송 오류로 검증을 끝내지 못하면 수집률은 null이다. 모든 요청이 성공하고 유효 봉이 하나도 없을 때만 0%다. 키, 요청 URL, 가격과 응답 원문은 로그에 남기지 않는다.
+- intraday_published는 DB 커밋 후의 최신 봉 수집률과 계산 가능 수다. intraday_rejected는 누락 기준을 초과한 구간이다. intraday_complete와 intraday_failed는 일봉 대조까지 포함한 실행 단위 통신 결과다. 일봉 전용 실행은 sp500_snapshot_complete 또는 sp500_snapshot_failed에 기록한다.
