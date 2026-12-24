@@ -2,6 +2,7 @@
 import json
 import os
 import math
+import re
 from collections import Counter
 from statistics import median
 import time
@@ -28,6 +29,7 @@ class AlpacaData:
         self.http_ms = []
         self.success_ms = []
         self.retry_wait = 0
+        self.request_ids = []
 
     def metrics(self):
         ok = sorted(self.success_ms)
@@ -35,18 +37,27 @@ class AlpacaData:
                     httpTotalMs=round(sum(self.http_ms), 2),
                     successP50Ms=round(median(ok), 2) if ok else None,
                     successP95Ms=round(ok[math.ceil(.95*len(ok))-1], 2) if ok else None,
-                    retryWaitSeconds=self.retry_wait)
+                    retryWaitSeconds=self.retry_wait, recentRequestIds=list(self.request_ids))
+
+    def _record_request_id(self, headers, status):
+        """Keep bounded support identifiers only; never log arbitrary headers."""
+        value = next((v for k, v in headers.items() if k.lower() == "x-request-id"), None) if headers else None
+        if value and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+            self.request_ids.append({"status": status, "id": value})
+            self.request_ids = self.request_ids[-100:]
 
     def _read(self, request):
         started = time.perf_counter()
         status = 'connection_error'
         try:
             with self.opener(request, timeout=45) as response:
+                self._record_request_id(getattr(response, "headers", None), str(response.status))
                 body = response.read()
                 status = str(response.status)
                 return body
         except HTTPError as exc:
             status = str(exc.code)
+            self._record_request_id(exc.headers, status)
             raise
         finally:
             elapsed = (time.perf_counter() - started)*1000
