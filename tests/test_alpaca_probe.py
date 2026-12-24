@@ -68,3 +68,40 @@ class ProbeTests(unittest.TestCase):
         passed, reports = self.measure(empty,['AAPL'])
         self.assertFalse(passed)
         self.assertEqual(reports[-1]['coveragePct'],0)
+
+    def test_request_id_on_auth_error_is_preserved(self):
+        def denied(request, timeout):
+            raise HTTPError(request.full_url, 401, 'denied', {'X-Request-ID': 'req-abc123'}, None)
+        _, reports = self.measure(denied, ['AAPL'])
+        self.assertEqual(reports[0]['recentRequestIds'], [{'status':'401', 'id':'req-abc123'}])
+
+    def test_success_request_id_and_invalid_header(self):
+        def reply(request, timeout):
+            query = parse_qs(urlsplit(request.full_url).query)
+            bar = dict(t=query['start'][0], o=1, h=2, l=1, c=2, v=100)
+            response = io.BytesIO(json.dumps({'bars':{s:[bar] for s in query['symbols'][0].split(',')}}).encode())
+            response.status = 200
+            response.headers = {'X-Request-ID': 'req-ok'}
+            return response
+        _, reports = self.measure(reply, ['AAPL'])
+        self.assertEqual(reports[0]['recentRequestIds'], [{'status':'200', 'id':'req-ok'}])
+        with patch.dict(os.environ, ALPACA_API_KEY='fake-key', ALPACA_SECRET_KEY='fake-secret'):
+            api = AlpacaData()
+            api._record_request_id({'X-Request-ID':'unsafe\nheader'}, '200')
+            self.assertEqual(api.request_ids, [])
+
+    def test_retry_request_ids_are_preserved(self):
+        calls = []
+        def reply(request, timeout):
+            calls.append(1)
+            if len(calls) == 1:
+                raise HTTPError(request.full_url, 429, 'limit', {'x-request-id':'req-limit', 'Retry-After':'1'}, None)
+            query = parse_qs(urlsplit(request.full_url).query)
+            bar = dict(t=query['start'][0], o=1, h=2, l=1, c=2, v=100)
+            response = io.BytesIO(json.dumps({'bars':{s:[bar] for s in query['symbols'][0].split(',')}}).encode())
+            response.status = 200
+            response.headers = {'x-request-id':'req-ok'}
+            return response
+        _, reports = self.measure(reply, ['AAPL'])
+        self.assertEqual(reports[0]['recentRequestIds'], [
+            {'status':'429', 'id':'req-limit'}, {'status':'200', 'id':'req-ok'}])
