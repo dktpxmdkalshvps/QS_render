@@ -5,6 +5,8 @@ set -euo pipefail
 QS_SP500_PRIVATE_TOKEN="${QS_SP500_PRIVATE_TOKEN:-}"
 if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRIVATE_TOKEN} -ge 32 ]] 2>/dev/null; then
   (
+    # Measure a single closed interval once per boot, even without a worker DB.
+    python -m app.alpaca_probe || echo 'SIP probe incomplete' >&2
     while true; do
       python -m app.sp500_collect --if-due || echo 'sp500 collector failed; retrying later' >&2
       sleep 1800

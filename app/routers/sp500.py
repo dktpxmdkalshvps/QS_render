@@ -33,3 +33,22 @@ def sp500(response: Response, authorization: str | None = Header(None),
         raise HTTPException(503,detail='S&P 500 snapshot unavailable') from None
     except ValueError as exc:
         raise HTTPException(422,detail=str(exc)) from None
+
+
+@router.get('/scanner/sp500/intraday')
+def intraday(response: Response, authorization: str | None = Header(None), minutes: int = 15):
+    from sqlalchemy.exc import SQLAlchemyError
+    from app.intraday.reader import latest, reader
+
+    authorize(authorization)
+    if minutes not in (15, 60):
+        raise HTTPException(422, detail='Expected 15 or 60 minutes')
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['Vary'] = 'Authorization'
+    try:
+        result = latest(reader(), minutes)
+    except (SQLAlchemyError, KeyError, ValueError, OSError):
+        raise HTTPException(503, detail='Intraday reader unavailable') from None
+    if result is None:
+        raise HTTPException(503, detail='No completed intraday snapshot')
+    return result

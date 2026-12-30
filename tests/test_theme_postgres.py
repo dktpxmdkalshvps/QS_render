@@ -52,4 +52,29 @@ class ThemePostgresTests(unittest.TestCase):
         engine.dispose()
 
 
+@unittest.skipUnless(os.environ.get('QS_TEST_POSTGRES_URL'), 'disposable CI PostgreSQL not configured')
+class IntradayPostgresTests(unittest.TestCase):
+    def test_intraday_upsert_and_reader(self):
+        from app.intraday.store import metadata, engine_for, bars
+        from app.intraday.reader import latest
+        from app.intraday.market import due, STEP
+        from app.intraday.worker import run
+        from test_intraday import Feed, NOW, SYMS
+        engine = engine_for(os.environ['QS_TEST_POSTGRES_URL'])
+        self.assertEqual((engine.url.host, engine.url.database, engine.url.username),
+                         ('127.0.0.1','qs_theme_ci','qs_ci'))
+        metadata.create_all(engine)
+        metadata.create_all(engine)
+        with engine.connect() as conn:
+            api = Feed()
+            self.assertGreater(run(conn, api, SYMS, NOW), 0)
+            self.assertEqual(run(conn, api, SYMS, NOW), 0)
+            self.assertEqual(run(conn, api, SYMS, NOW+STEP), 6)
+            self.assertEqual(conn.scalar(select(func.count()).select_from(bars)),
+                             len(SYMS)*sum(map(len, due(NOW+STEP))))
+        self.assertEqual(latest(engine,15,NOW+STEP)['status'],'available')
+        self.assertEqual(len(latest(engine,60,NOW+STEP)['rows']),3)
+        engine.dispose()
+
+
 if __name__=='__main__':unittest.main()

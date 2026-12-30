@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import time
 from statistics import fmean, pstdev
 from zoneinfo import ZoneInfo
 
@@ -164,9 +165,20 @@ def main():
                 if not meta['errors'] or age < timedelta(hours=6): return
         except (sqlite3.Error, ValueError, KeyError, TypeError):
             pass
-    meta = build_snapshot(AlpacaData(),json.loads(ROSTER.read_text()),sessions,SNAPSHOT,now)
-    print(json.dumps({'event':'sp500_snapshot_complete','session':sessions[-1],
-                      'missing':len(meta['errors']),'expected':len(meta['roster']['members'])}),flush=True)
+    roster = json.loads(ROSTER.read_text())
+    api = AlpacaData()
+    started = time.perf_counter()
+    expected = len(roster['members'])
+    report = dict(event='sp500_snapshot_failed', session=sessions[-1], expected=expected,
+                  valid=None, coveragePct=None, missing=None)
+    try:
+        meta = build_snapshot(api, roster, sessions, SNAPSHOT, now)
+        missing = len(meta['errors'])
+        report.update(event='sp500_snapshot_complete', missing=missing, valid=expected-missing,
+                      coveragePct=round(100*(expected-missing)/expected, 3))
+    finally:
+        report.update(api.metrics(), elapsedMs=round((time.perf_counter()-started)*1000, 2))
+        print(json.dumps(report), flush=True)
 
 
 if __name__ == '__main__':
