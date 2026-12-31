@@ -39,7 +39,7 @@ class NasdaqScannerTests(unittest.TestCase):
         api=FakeAlpaca()
         snapshot=collect_snapshot(api,roster,sessions,datetime(2025,2,1,tzinfo=timezone.utc))
         self.assertEqual(len(snapshot['securities']),101)
-        self.assertEqual([len(call[0]) for call in api.calls],[20,20,20,20,20,1,20,20,20,20,20,1])
+        self.assertEqual([len(call[0]) for call in api.calls],[size for batch_size in [20,20,20,20,20,1] for size in (batch_size,batch_size)])
         self.assertEqual([call[1] for call in api.calls],['raw','all']*6)
         self.assertEqual(snapshot['securities']['T0']['bars'][-1]['volume'],1000)
 
