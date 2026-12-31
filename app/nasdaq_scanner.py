@@ -3,11 +3,12 @@ from datetime import date,datetime,timezone,timedelta
 from functools import lru_cache
 import gzip,json,math
 from pathlib import Path
+import os
 from statistics import fmean,pstdev
 from app.research_screen import DISCLAIMER
 from app.ohlcv import validate_bar
 
-SNAPSHOT=Path(__file__).resolve().parents[1]/'data/nasdaq100-scanner.json.gz'
+SNAPSHOT=Path(os.environ.get('QS_NASDAQ_SNAPSHOT','/tmp/qs-nasdaq/nasdaq100-scanner.json.gz'))
 
 
 def prepare(snapshot):
@@ -53,7 +54,7 @@ def prepare(snapshot):
 @lru_cache(maxsize=2)
 def read_snapshot(path,mtime):
     snapshot=json.loads(gzip.decompress(Path(path).read_bytes()))
-    if snapshot.get('version')!=1 or snapshot.get('source')!='yahoo_daily_current_ndx_v1':raise ValueError('Unsupported snapshot')
+    if snapshot.get('version')!=1 or snapshot.get('source')!='alpaca_sip_adjusted_current_ndx_v1':raise ValueError('Unsupported snapshot')
     if not snapshot['sessions'] or snapshot['sessions']!=sorted(set(snapshot['sessions'])):raise ValueError('Invalid calendar')
     roster=snapshot['roster']['members'];symbols=[r['ticker'] for r in roster]
     if len(symbols)!=len(set(symbols)) or not set(snapshot['securities'])<=set(symbols):raise ValueError('Invalid roster')
