@@ -31,8 +31,8 @@ class NasdaqScannerTests(unittest.TestCase):
             def __init__(self): self.calls=[]
             def bars(self, symbols, start, end, adjustment):
                 self.calls.append((tuple(symbols), adjustment))
-                yield {symbol:[{'t':day+'T16:00:00Z','o':'100','h':'103','l':'99','c':'101','v':'1000'}
-                               for day in sessions] for symbol in symbols}
+                yield {symbol:[{'t':day+'T16:00:00Z','o':'100','h':'103','l':'99','c':'101','v':str(1000+i*10)}
+                               for i,day in enumerate(sessions)] for symbol in symbols}
         sessions=[(date(2025,1,1)+timedelta(days=i)).isoformat() for i in range(21)]
         roster={'members':[{'ticker':f'T{i}','name':f'Test {i}'} for i in range(101)],
                 'source':'test','observedAt':'test'}
