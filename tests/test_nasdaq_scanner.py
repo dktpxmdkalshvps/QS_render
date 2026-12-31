@@ -64,8 +64,11 @@ class NasdaqScannerTests(unittest.TestCase):
             self.assertEqual(result['evaluatedCount'],101)
         engine.dispose()
 
-    def test_latest_only_101_responses_are_rejected_and_previous_snapshot_is_untouched(self):
-        from scripts.collect_nasdaq_scanner import collect_snapshot, DataError
+    def test_latest_only_101_responses_are_rejected_and_previous_db_snapshot_is_untouched(self):
+        from scripts.collect_nasdaq_scanner import collect_snapshot, persist_snapshot, DataError
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from app.models import NasdaqScannerSnapshot
         class LatestOnly:
             def bars(self,symbols,start,end,adjustment):
                 day=sessions[-1]
@@ -74,13 +77,17 @@ class NasdaqScannerTests(unittest.TestCase):
         sessions=[(date(2025,1,1)+timedelta(days=i)).isoformat() for i in range(21)]
         roster={'members':[{'ticker':f'T{i}','name':f'Test {i}'} for i in range(101)],
                 'source':'test','observedAt':'test'}
-        with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'existing.gz'
-            previous=b'keep-previous-snapshot'
-            path.write_bytes(previous)
+        engine=create_engine('sqlite://')
+        NasdaqScannerSnapshot.__table__.create(engine)
+        Session=sessionmaker(bind=engine)
+        previous=fixture(101)
+        with Session() as db: persist_snapshot(db,previous)
+        with Session() as db:
+            old_payload=db.get(NasdaqScannerSnapshot,1).payload
             with self.assertRaises(DataError):
                 collect_snapshot(LatestOnly(),roster,sessions,datetime(2025,2,1,tzinfo=timezone.utc))
-            self.assertEqual(path.read_bytes(),previous)
+            self.assertEqual(db.get(NasdaqScannerSnapshot,1).payload,old_payload)
+        engine.dispose()
 
     def test_snapshot_reader_rejects_incomplete_latest_21_session_coverage(self):
         s=fixture()
@@ -170,6 +177,8 @@ class NasdaqScannerTests(unittest.TestCase):
         app.dependency_overrides[get_db]=override_get_db
         client=TestClient(app)
         token='a'*32
+        with patch.dict(os.environ,{'QS_PUBLIC_THEME_SOURCE':'yahoo_theme_v1','QS_NASDAQ_SOURCE':'','QS_NASDAQ_PRIVATE_TOKEN':token}):
+            self.assertEqual(client.get('/scanner/nasdaq100',headers={'Authorization':'Bearer '+token}).status_code,503)
         with patch.dict(os.environ,{'QS_PUBLIC_THEME_SOURCE':'','QS_NASDAQ_SOURCE':'alpaca_sip_adjusted_current_ndx_v1','QS_NASDAQ_PRIVATE_TOKEN':token}):
             self.assertEqual(client.get('/scanner/nasdaq100').status_code,401)
             response=client.get('/scanner/nasdaq100',headers={'Authorization':'Bearer '+token})
