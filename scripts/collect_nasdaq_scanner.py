@@ -6,6 +6,7 @@ local snapshot. A failed collection keeps the previous snapshot intact.
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import gzip
 from pathlib import Path
 import sys
 import hashlib
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.alpaca_data import AlpacaData, DataError
 from app.database import SessionLocal
 from app.models import NasdaqScannerSnapshot
+from app.nasdaq_scanner import read_snapshot_payload
 from app.ohlcv import validate_bar
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,8 +186,8 @@ def main():
                     fetched = fetched.replace(tzinfo=timezone.utc)
                 if row.expected_count == len(roster["members"]) and row.collected_count >= math.ceil(row.expected_count * .95) and fetched.date() <= now.date() and now - fetched < timedelta(hours=6):
                     try:
-                        old = json.loads(gzip.decompress(row.payload))
-                        if old["sessions"][-1] == sessions[-1] and not old.get("errors"):
+                        old, _ = read_snapshot_payload(row.payload, row.content_sha256)
+                        if old["sessions"][-1] == sessions[-1] and old["roster"] == roster and not old.get("errors"):
                             return
                     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
                         pass
