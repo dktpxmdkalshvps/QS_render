@@ -6,10 +6,10 @@ The NASDAQ-100 scanner reads daily historical stock bars from Alpaca's market-da
 
 The collector requests symbols in batches of 20 and follows Alpaca pagination. It fetches raw and fully adjusted SIP bars separately, uses raw close and raw volume for liquidity calculations, and uses adjusted OHLC for price history. It waits until the last completed NASDAQ session is settled, validates every OHLCV bar, and atomically replaces the prior compressed snapshot only after successful collection.
 
-The Render start script launches one collector loop when both Alpaca credentials are configured and the existing scanner source gate is enabled. It retries every 30 minutes. The snapshot defaults to `/tmp/qs-nasdaq/nasdaq100-scanner.json.gz`, which is ephemeral on Render. After service restart, collection runs again before the endpoint can serve the snapshot. This is a service-local cache, not durable database storage.
+The Render start script launches one collector loop only when `QS_NASDAQ_SOURCE=alpaca_sip_adjusted_current_ndx_v1`, a 32-character `QS_NASDAQ_PRIVATE_TOKEN`, and both Alpaca credentials are configured. Yahoo theme configuration remains independent. Collection writes one compressed, checksummed snapshot to the PostgreSQL `nasdaq_scanner_snapshots` table in a transaction. Failed collection or DB commit leaves the previous published snapshot intact.
 
 ## Verification
 
 Run the backend test suite with `python -m unittest discover -s tests -p 'test_*.py' -v`. Unit tests mock Alpaca responses and do not need credentials. Live provider access still depends on the configured Alpaca feed entitlement. The scanner response reports the roster size, collected count, missing symbols, fetch time, provider, and latest completed session.
 
-The NASDAQ route remains subject to the existing `QS_PUBLIC_THEME_SOURCE` source gate. This PR does not change Render environment variables, the database, user permissions, deployment, or merge state.
+The NASDAQ endpoint requires `Authorization: Bearer <QS_NASDAQ_PRIVATE_TOKEN>` and sets `Cache-Control: private, no-store`. Its source setting and private token are separate from Yahoo theme settings. The Alembic migration creates a single-row snapshot table. This PR does not change Render environment variables, execute migrations in production, deploy, or merge.
