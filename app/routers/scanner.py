@@ -25,6 +25,8 @@ def nasdaq100(response:Response,authorization:str|None=Header(None),db:Session=D
               asof:date|None=None,z_min:float=Query(.6,ge=-5,le=10),
               adv_min:float=Query(20_000_000,ge=0,le=10_000_000_000),
               cost_bps:float=Query(10,ge=0,le=100),above_ma:bool=False,ticker:str|None=None):
+    if os.environ.get('QS_NASDAQ_SOURCE','').strip()!=SOURCE:
+        raise HTTPException(503,detail='NASDAQ Alpaca source is not enabled')
     authorize(authorization)
     response.headers['Cache-Control']='private, no-store'
     response.headers['Vary']='Authorization'
