@@ -5,22 +5,23 @@ local snapshot. A failed collection keeps the previous snapshot intact.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
-import gzip
 import json
-import os
 from pathlib import Path
 import sys
+import hashlib
+import math
 from zoneinfo import ZoneInfo
 
 import pandas_market_calendars as mcal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.alpaca_data import AlpacaData, DataError
+from app.database import SessionLocal
+from app.models import NasdaqScannerSnapshot
 from app.ohlcv import validate_bar
 
 ROOT = Path(__file__).resolve().parents[1]
 ROSTER = ROOT / "data/nasdaq100-roster.json"
-SNAPSHOT = Path(os.environ.get("QS_NASDAQ_SNAPSHOT", "/tmp/qs-nasdaq/nasdaq100-scanner.json.gz"))
 NY = ZoneInfo("America/New_York")
 BATCH_SIZE = 20
 SESSION_SETTLE = timedelta(minutes=20)
@@ -59,7 +60,7 @@ def parse_bar(raw):
     return stamp, values, volume
 
 
-def collect_snapshot(api, roster, sessions, path, now=None):
+def collect_snapshot(api, roster, sessions, now=None):
     now = now or datetime.now(timezone.utc)
     members = roster["members"]
     symbols = [m["ticker"] for m in members]
@@ -111,15 +112,14 @@ def collect_snapshot(api, roster, sessions, path, now=None):
                 bar = {"date": day, **fields, "rawClose": raw[0], "volume": raw[1]}
                 validate_bar(bar)
                 bars.append(bar)
-            if not bars:
-                errors[ticker] = "NO_BARS"
+            if len(bars) < 21 or [bar["date"] for bar in bars[-21:]] != sessions[-21:]:
+                errors[ticker] = "INSUFFICIENT_21_SESSION_HISTORY"
                 continue
-            if bars[-1]["date"] != sessions[-1]:
-                errors[ticker] = "LATEST_BAR_MISSING"
             good[ticker] = {**member, "bars": bars}
 
-    if not good:
-        raise DataError("No NASDAQ-100 prices collected; previous snapshot unchanged")
+    minimum_coverage = math.ceil(len(members) * 0.95)
+    if len(good) < minimum_coverage:
+        raise DataError("Insufficient 21-session coverage; previous PostgreSQL snapshot unchanged")
     snapshot = {
         "version": 1,
         "source": "alpaca_sip_adjusted_current_ndx_v1",
@@ -129,13 +129,41 @@ def collect_snapshot(api, roster, sessions, path, now=None):
         "securities": good,
         "errors": errors,
     }
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    data = gzip.compress(json.dumps(snapshot, separators=(",", ":"), allow_nan=False).encode(), mtime=0)
-    temporary.write_bytes(data)
-    temporary.replace(path)
     return snapshot
+
+
+def encode_snapshot(snapshot):
+    payload = gzip.compress(json.dumps(snapshot, separators=(",", ":"), allow_nan=False).encode(), mtime=0)
+    return payload, hashlib.sha256(payload).hexdigest()
+
+
+def persist_snapshot(session, snapshot):
+    payload, checksum = encode_snapshot(snapshot)
+    row = session.get(NasdaqScannerSnapshot, 1)
+    if row is None:
+        row = NasdaqScannerSnapshot(
+            id=1,
+            source=snapshot["source"],
+            fetched_at=datetime.fromisoformat(snapshot["fetchedAt"]),
+            expected_count=len(snapshot["roster"]["members"]),
+            collected_count=len(snapshot["securities"]),
+            content_sha256=checksum,
+            payload=payload,
+        )
+        session.add(row)
+    else:
+        row.source = snapshot["source"]
+        row.fetched_at = datetime.fromisoformat(snapshot["fetchedAt"])
+        row.expected_count = len(snapshot["roster"]["members"])
+        row.collected_count = len(snapshot["securities"])
+        row.content_sha256 = checksum
+        row.payload = payload
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return row
 
 
 def main():
@@ -146,17 +174,25 @@ def main():
     sessions = completed_sessions(now)
     if not sessions:
         raise DataError("No completed NASDAQ sessions available")
-    if args.if_due and SNAPSHOT.exists():
-        try:
-            old = json.loads(gzip.decompress(SNAPSHOT.read_bytes()))
-            if old["sessions"][-1] == sessions[-1] and not old.get("errors"):
-                fetched = datetime.fromisoformat(old["fetchedAt"])
-                if now - fetched < timedelta(hours=6):
-                    return
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-            pass
+    roster = json.loads(ROSTER.read_text())
+    if args.if_due:
+        with SessionLocal() as session:
+            row = session.get(NasdaqScannerSnapshot, 1)
+            if row is not None and row.source == "alpaca_sip_adjusted_current_ndx_v1":
+                fetched = row.fetched_at
+                if fetched.tzinfo is None:
+                    fetched = fetched.replace(tzinfo=timezone.utc)
+                if row.expected_count == len(roster["members"]) and row.collected_count >= math.ceil(row.expected_count * .95) and fetched.date() <= now.date() and now - fetched < timedelta(hours=6):
+                    try:
+                        old = json.loads(gzip.decompress(row.payload))
+                        if old["sessions"][-1] == sessions[-1] and not old.get("errors"):
+                            return
+                    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+                        pass
     api = AlpacaData()
-    snapshot = collect_snapshot(api, json.loads(ROSTER.read_text()), sessions, SNAPSHOT, now)
+    snapshot = collect_snapshot(api, roster, sessions, now)
+    with SessionLocal() as session:
+        persist_snapshot(session, snapshot)
     metrics = api.metrics()
     print(json.dumps({
         "event": "nasdaq_alpaca_snapshot_complete",
