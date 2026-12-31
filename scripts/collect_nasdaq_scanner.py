@@ -66,6 +66,8 @@ def collect_snapshot(api, roster, sessions, now=None):
     now = now or datetime.now(timezone.utc)
     members = roster["members"]
     symbols = [m["ticker"] for m in members]
+    if not symbols:
+        raise DataError("Empty NASDAQ roster")
     if len(symbols) != len(set(symbols)):
         raise DataError("Duplicate roster symbol")
     if len(sessions) < 21:
