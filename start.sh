@@ -3,7 +3,7 @@ set -euo pipefail
 # One collector per service process, never one per gunicorn worker.
 # A private token is required before accessing licensed market data.
 QS_SP500_PRIVATE_TOKEN="${QS_SP500_PRIVATE_TOKEN:-}"
-if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRIVATE_TOKEN} -ge 32 ]] 2>/dev/null; then
+if [[ "${QS_DISABLE_SP500_COLLECTOR:-0}" != "1" && -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRIVATE_TOKEN} -ge 32 ]] 2>/dev/null; then
   (
     # Measure a single closed interval once per boot, even without a worker DB.
     python -m app.alpaca_probe || echo 'SIP probe incomplete' >&2
@@ -19,6 +19,9 @@ if [[ "${QS_RUN_BACKEND_PROBE:-0}" == "1" ]]; then
 fi
 if [[ "${QS_RUN_NASDAQ_PROBE:-0}" == "1" ]]; then
   (python -m app.nasdaq_ingestion_probe || echo 'NASDAQ probe failed' >&2) &
+fi
+if [[ "${QS_RUN_NASDAQ_TEMP_PROBE:-0}" == "1" ]]; then
+  (python -m app.nasdaq_temp_probe || echo 'NASDAQ temporary ingestion probe failed' >&2) &
 fi
 python --version
 exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker --bind "0.0.0.0:${PORT:-10000}" --workers "${WEB_CONCURRENCY:-2}" --timeout 120
