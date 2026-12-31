@@ -108,7 +108,9 @@ class NasdaqScannerTests(unittest.TestCase):
             self.assertEqual(client.get('/scanner/nasdaq100').status_code,503)
         with patch.dict(os.environ,{'QS_PUBLIC_THEME_SOURCE':SOURCE}):
             self.assertEqual(client.get('/scanner/nasdaq100?z_min=999').status_code,422)
-            with patch('app.routers.scanner.read_snapshot',return_value=(fixture(),prepare(fixture()))):
-                self.assertEqual(client.get('/scanner/nasdaq100').status_code,200)
+            with patch('app.routers.scanner.SNAPSHOT') as snapshot_path:
+                snapshot_path.stat.return_value.st_mtime_ns = 1
+                with patch('app.routers.scanner.read_snapshot',return_value=(fixture(),prepare(fixture()))):
+                    self.assertEqual(client.get('/scanner/nasdaq100').status_code,200)
 
 if __name__=='__main__':unittest.main()
