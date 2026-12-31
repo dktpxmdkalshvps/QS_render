@@ -1,14 +1,11 @@
 """Read-only, current-roster descriptive volume scanner; no PIT/alpha claims."""
 from datetime import date,datetime,timezone,timedelta
 from functools import lru_cache
-import gzip,json,math
-from pathlib import Path
-import os
+import gzip,json,math,hashlib
 from statistics import fmean,pstdev
 from app.research_screen import DISCLAIMER
 from app.ohlcv import validate_bar
 
-SNAPSHOT=Path(os.environ.get('QS_NASDAQ_SNAPSHOT','/tmp/qs-nasdaq/nasdaq100-scanner.json.gz'))
 
 
 def prepare(snapshot):
@@ -52,9 +49,18 @@ def prepare(snapshot):
 
 
 @lru_cache(maxsize=2)
-def read_snapshot(path,mtime):
-    snapshot=json.loads(gzip.decompress(Path(path).read_bytes()))
+def read_snapshot_payload(payload,checksum):
+    if hashlib.sha256(payload).hexdigest()!=checksum: raise ValueError('Snapshot checksum mismatch')
+    snapshot=json.loads(gzip.decompress(payload))
     if snapshot.get('version')!=1 or snapshot.get('source')!='alpaca_sip_adjusted_current_ndx_v1':raise ValueError('Unsupported snapshot')
+    if len(snapshot['sessions']) < 21: raise ValueError('Insufficient 21-session calendar')
+    latest_window=snapshot['sessions'][-21:]
+    roster_symbols={r['ticker'] for r in snapshot['roster']['members']}
+    if set(snapshot['securities']) & set(snapshot.get('errors',{})): raise ValueError('Conflicting roster coverage')
+    if set(snapshot['securities']) | set(snapshot.get('errors',{})) != roster_symbols: raise ValueError('Incomplete roster coverage map')
+    for security in snapshot['securities'].values():
+        if [b['date'] for b in security['bars'][-21:]] != latest_window:
+            raise ValueError('NASDAQ-100 security lacks 21 consecutive latest sessions')
     if not snapshot['sessions'] or snapshot['sessions']!=sorted(set(snapshot['sessions'])):raise ValueError('Invalid calendar')
     roster=snapshot['roster']['members'];symbols=[r['ticker'] for r in roster]
     if len(symbols)!=len(set(symbols)) or not set(snapshot['securities'])<=set(symbols):raise ValueError('Invalid roster')
