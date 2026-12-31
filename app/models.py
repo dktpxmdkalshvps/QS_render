@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, CheckConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -64,3 +64,17 @@ class RefreshRun(Base):
     started_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True, nullable=False)
+
+
+class NasdaqScannerSnapshot(Base):
+    __tablename__ = 'nasdaq_scanner_snapshots'
+    __table_args__ = (CheckConstraint('id = 1', name='ck_nasdaq_scanner_snapshots_singleton'),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    fetched_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expected_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    collected_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
