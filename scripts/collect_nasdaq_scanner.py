@@ -1,57 +1,170 @@
-"""Offline only: Yahoo daily bars + operator-reviewed current NDX roster JSON.
+"""Collect current NASDAQ-100 daily bars from Alpaca in symbol batches.
 
-Usage: python scripts/collect_nasdaq_scanner.py --roster data/nasdaq100-roster.json
-No DB mutations, credential requirements or request-time external calls.
+Read-only market-data endpoint. Uses SIP adjusted bars and publishes an atomic,
+local snapshot. A failed collection keeps the previous snapshot intact.
 """
 import argparse
-from datetime import datetime,timezone
-import gzip,json
+from datetime import datetime, timedelta, timezone
+import gzip
+import json
+import os
 from pathlib import Path
 import sys
+from zoneinfo import ZoneInfo
+
 import pandas_market_calendars as mcal
 
-# Support the documented direct invocation from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.alpaca_data import AlpacaData, DataError
 from app.ohlcv import validate_bar
 
+ROOT = Path(__file__).resolve().parents[1]
+ROSTER = ROOT / "data/nasdaq100-roster.json"
+SNAPSHOT = Path(os.environ.get("QS_NASDAQ_SNAPSHOT", "/tmp/qs-nasdaq/nasdaq100-scanner.json.gz"))
+NY = ZoneInfo("America/New_York")
+BATCH_SIZE = 20
+SESSION_SETTLE = timedelta(minutes=20)
+SIP_DELAY = timedelta(minutes=16)
 
-def collect_one(member,completed):
-    import yfinance as yf
-    ticker=member['ticker']
-    frame=yf.Ticker(ticker.replace('.','-')).history(period='3y',auto_adjust=False,raise_errors=True)
-    frame=frame[[d.date().isoformat() in completed for d in frame.index]]
-    bars=[]
-    for stamp,row in frame.iterrows():
-        factor=float(row['Adj Close']/row['Close'])
-        bar={'date':stamp.date().isoformat(),'rawClose':float(row['Close']),
-             'volume':int(row['Volume']),**{key.lower():float(row[key])*factor for key in ('Open','High','Low','Close')}}
-        validate_bar(bar)
-        bars.append(bar)
-    if len(bars)<21:raise ValueError('Insufficient history')
-    return ticker,{**member,'bars':bars}
+
+def completed_sessions(now):
+    if now.tzinfo is None:
+        raise ValueError("Timezone-aware clock required")
+    local_day = now.astimezone(NY).date()
+    schedule = mcal.get_calendar("NASDAQ").schedule(
+        start_date=local_day - timedelta(days=1500), end_date=local_day
+    )
+    cutoff = now - SESSION_SETTLE
+    return [
+        day.date().isoformat()
+        for day, close in schedule.market_close.items()
+        if close.to_pydatetime() <= cutoff
+    ]
+
+
+def query_end(last_session, now):
+    if now.tzinfo is None:
+        raise ValueError("Timezone-aware clock required")
+    session_end = datetime.fromisoformat(last_session).replace(tzinfo=NY) + timedelta(days=1, seconds=-1)
+    end = min(session_end, now - SIP_DELAY)
+    if end.date().isoformat() < last_session:
+        raise DataError("Latest session is not yet available")
+    return end.isoformat()
+
+
+def parse_bar(raw):
+    stamp = datetime.fromisoformat(raw["t"].replace("Z", "+00:00")).astimezone(NY).date().isoformat()
+    values = {key: float(raw[field]) for key, field in (("open", "o"), ("high", "h"), ("low", "l"), ("close", "c"))}
+    volume = int(raw["v"])
+    return stamp, values, volume
+
+
+def collect_snapshot(api, roster, sessions, path, now=None):
+    now = now or datetime.now(timezone.utc)
+    members = roster["members"]
+    symbols = [m["ticker"] for m in members]
+    if len(symbols) != len(set(symbols)):
+        raise DataError("Duplicate roster symbol")
+    if len(sessions) < 21:
+        raise DataError("Insufficient completed sessions")
+    allowed = set(sessions)
+    start, end = sessions[0], query_end(sessions[-1], now)
+    good, errors = {}, {}
+
+    for offset in range(0, len(members), BATCH_SIZE):
+        batch_members = members[offset:offset + BATCH_SIZE]
+        batch = [m["ticker"] for m in batch_members]
+        raw_bars = {}
+        adjusted_bars = {}
+        for page in api.bars(batch, start, end, "raw"):
+            for ticker, values in page.items():
+                if ticker not in batch:
+                    raise DataError("Unexpected symbol in raw response")
+                for item in values:
+                    day, fields, volume = parse_bar(item)
+                    if day in allowed:
+                        if day in raw_bars.setdefault(ticker, {}):
+                            raise DataError("Duplicate raw bar")
+                        raw_bars[ticker][day] = (fields["close"], volume)
+        for page in api.bars(batch, start, end, "all"):
+            for ticker, values in page.items():
+                if ticker not in batch:
+                    raise DataError("Unexpected symbol in adjusted response")
+                for item in values:
+                    day, fields, volume = parse_bar(item)
+                    if day in allowed:
+                        if day in adjusted_bars.setdefault(ticker, {}):
+                            raise DataError("Duplicate adjusted bar")
+                        adjusted_bars[ticker][day] = (fields, volume)
+
+        for member in batch_members:
+            ticker = member["ticker"]
+            bars = []
+            for day in sessions:
+                adjusted = adjusted_bars.get(ticker, {}).get(day)
+                if adjusted is None:
+                    continue
+                raw = raw_bars.get(ticker, {}).get(day)
+                if raw is None:
+                    raise DataError("Adjusted bar without matching raw bar")
+                fields, volume = adjusted
+                bar = {"date": day, **fields, "rawClose": raw[0], "volume": volume}
+                validate_bar(bar)
+                bars.append(bar)
+            if not bars:
+                errors[ticker] = "NO_BARS"
+                continue
+            if bars[-1]["date"] != sessions[-1]:
+                errors[ticker] = "LATEST_BAR_MISSING"
+            good[ticker] = {**member, "bars": bars}
+
+    if not good:
+        raise DataError("No NASDAQ-100 prices collected; previous snapshot unchanged")
+    snapshot = {
+        "version": 1,
+        "source": "alpaca_sip_adjusted_current_ndx_v1",
+        "fetchedAt": now.isoformat(),
+        "sessions": sessions,
+        "roster": roster,
+        "securities": good,
+        "errors": errors,
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    data = gzip.compress(json.dumps(snapshot, separators=(",", ":"), allow_nan=False).encode(), mtime=0)
+    temporary.write_bytes(data)
+    temporary.replace(path)
+    return snapshot
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--roster',required=True);p.add_argument('--output',default='data/nasdaq100-scanner.json.gz');a=p.parse_args()
-    roster=json.loads(Path(a.roster).read_text());now=datetime.now(timezone.utc)
-    schedule=mcal.get_calendar('NASDAQ').schedule(start_date=f'{now.year-4}-01-01',end_date=now.date())
-    sessions=[t.date().isoformat() for t in schedule[schedule.market_close<=now].index]
-    good={};errors={}
-    members=roster['members']
-    for index,member in enumerate(members):
-        ticker=member['ticker']
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--if-due", action="store_true")
+    args = parser.parse_args()
+    now = datetime.now(timezone.utc)
+    sessions = completed_sessions(now)
+    if not sessions:
+        raise DataError("No completed NASDAQ sessions available")
+    if args.if_due and SNAPSHOT.exists():
         try:
-            key,value=collect_one(member,set(sessions));good[key]=value
-        except Exception as exc:
-            errors[ticker]=type(exc).__name__
-            if type(exc).__name__=='YFRateLimitError':
-                for remaining in members[index+1:]:errors[remaining['ticker']]='NOT_REQUESTED_RATE_LIMIT'
-                break
-    if not good:raise RuntimeError('No prices collected; existing snapshot unchanged')
-    snapshot={'version':1,'source':'yahoo_daily_current_ndx_v1','fetchedAt':now.isoformat(),
-              'sessions':sessions,'roster':roster,'securities':good,'errors':errors}
-    path=Path(a.output);path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_suffix('.tmp');temporary.write_bytes(gzip.compress(json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode(),mtime=0));temporary.replace(path)
-    print(json.dumps({'loaded':len(good),'expected':len(roster['members']),'errors':errors,'lastSession':sessions[-1]}))
+            old = json.loads(gzip.decompress(SNAPSHOT.read_bytes()))
+            if old["sessions"][-1] == sessions[-1] and not old.get("errors"):
+                fetched = datetime.fromisoformat(old["fetchedAt"])
+                if now - fetched < timedelta(hours=6):
+                    return
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            pass
+    snapshot = collect_snapshot(AlpacaData(), json.loads(ROSTER.read_text()), sessions, SNAPSHOT, now)
+    print(json.dumps({
+        "event": "nasdaq_alpaca_snapshot_complete",
+        "latestSession": sessions[-1],
+        "collected": len(snapshot["securities"]),
+        "expected": len(snapshot["roster"]["members"]),
+        "missing": len(snapshot["errors"]),
+        "requests": AlpacaData.metrics.__name__,
+    }), flush=True)
 
-if __name__=='__main__':main()
+
+if __name__ == "__main__":
+    main()
