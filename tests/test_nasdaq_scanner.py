@@ -7,7 +7,7 @@ def fixture():
     sessions=[(date(2025,1,1)+timedelta(days=i)).isoformat() for i in range(280)]
     members=[{'ticker':f'T{i}','name':f'Test {i}'} for i in range(4)]
     securities={m['ticker']:{**m,'bars':[{'date':d,'open':100+j,'high':102+j,'low':99+j,'close':101+j,'rawClose':101+j,'volume':1000000+j*1000+i*100} for j,d in enumerate(sessions)]} for i,m in enumerate(members)}
-    return {'version':1,'source':'yahoo_daily_current_ndx_v1','fetchedAt':datetime.now(timezone.utc).isoformat(),
+    return {'version':1,'source':'alpaca_sip_adjusted_current_ndx_v1','fetchedAt':datetime.now(timezone.utc).isoformat(),
             'sessions':sessions,'roster':{'members':members,'source':'test-only','observedAt':'test-only'},'securities':securities,'errors':{}}
 
 class NasdaqScannerTests(unittest.TestCase):
@@ -21,27 +21,35 @@ class NasdaqScannerTests(unittest.TestCase):
                 validate_bar({**good,**change})
         with self.assertRaises(ValueError): validate_bar({})
 
-    def test_collector_rejects_invalid_bar_before_snapshot(self):
-        import sys, types
-        import pandas as pd
-        from scripts.collect_nasdaq_scanner import collect_one
-        from unittest.mock import patch
-        dates=pd.date_range('2025-01-01',periods=21)
-        frame=pd.DataFrame({'Open':100.,'High':103.,'Low':99.,'Close':101.,
-                            'Adj Close':101.,'Volume':1000},index=dates)
-        class Ticker:
-            def __init__(self,*args): pass
-            def history(self,**kwargs): return frame
-        fake=types.SimpleNamespace(Ticker=Ticker)
-        completed={d.date().isoformat() for d in dates}
-        with patch.dict(sys.modules,{'yfinance':fake}):
-            self.assertEqual(len(collect_one({'ticker':'A'},completed)[1]['bars']),21)
-            for field,value in [('Volume',0),('High',100),('Low',102)]:
-                original=frame[field].iloc[0]
-                frame.loc[dates[0],field]=value
-                with self.subTest(field=field), self.assertRaises(ValueError):
-                    collect_one({'ticker':'A'},completed)
-                frame.loc[dates[0],field]=original
+    def test_alpaca_collector_batches_and_validates_adjusted_bars(self):
+        from scripts.collect_nasdaq_scanner import collect_snapshot, DataError
+        class FakeAlpaca:
+            def __init__(self): self.calls=[]
+            def bars(self, symbols, start, end, adjustment):
+                self.calls.append((tuple(symbols), adjustment))
+                # Test fixture uses 21 calendar dates. Simulate provider bars for ticker A.
+                pages={symbol:[] for symbol in symbols}
+                if "A" in symbols:
+                    for day in sessions:
+                        pages["A"].append({"t":day+"T16:00:00Z","o":"100","h":"103","l":"99","c":"101","v":"1000"})
+                yield pages
+        sessions=[(date(2025,1,1)+timedelta(days=i)).isoformat() for i in range(21)]
+        api=FakeAlpaca()
+        roster={"members":[{"ticker":"A","name":"A"},{"ticker":"B","name":"B"}],"source":"test","observedAt":"test"}
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            snap=collect_snapshot(api,roster,sessions,Path(folder)/"snapshot.json.gz",datetime(2025,2,1,tzinfo=timezone.utc))
+            self.assertEqual(len(snap["securities"]["A"]["bars"]),21)
+            self.assertEqual(snap["errors"],{"B":"NO_BARS"})
+            self.assertEqual(api.calls,[(( "A","B"),"raw"),(("A","B"),"all")])
+        class InvalidAlpaca(FakeAlpaca):
+            def bars(self,symbols,start,end,adjustment):
+                yield {"A":[{"t":sessions[0]+"T16:00:00Z","o":"100","h":"99","l":"99","c":"101","v":"0"}]}
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(ValueError):
+                collect_snapshot(InvalidAlpaca(),{"members":[{"ticker":"A","name":"A"}]},sessions,
+                                 Path(folder)/"snapshot.json.gz",datetime(2025,2,1,tzinfo=timezone.utc))
 
     def test_prior_volume_window_excludes_current(self):
         s=fixture();d=s['sessions'][50];row=prepare(s)[d][0]
