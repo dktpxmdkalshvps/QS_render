@@ -155,14 +155,18 @@ def main():
                     return
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
             pass
-    snapshot = collect_snapshot(AlpacaData(), json.loads(ROSTER.read_text()), sessions, SNAPSHOT, now)
+    api = AlpacaData()
+    snapshot = collect_snapshot(api, json.loads(ROSTER.read_text()), sessions, SNAPSHOT, now)
+    metrics = api.metrics()
     print(json.dumps({
         "event": "nasdaq_alpaca_snapshot_complete",
         "latestSession": sessions[-1],
         "collected": len(snapshot["securities"]),
         "expected": len(snapshot["roster"]["members"]),
         "missing": len(snapshot["errors"]),
-        "requests": AlpacaData.metrics.__name__,
+        "requestAttempts": metrics["attempts"],
+        "httpStatuses": metrics["statuses"],
+        "retryWaitSeconds": metrics["retryWaitSeconds"],
     }), flush=True)
 
 
