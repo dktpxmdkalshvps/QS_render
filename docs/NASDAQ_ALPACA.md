@@ -4,7 +4,7 @@ The NASDAQ-100 scanner reads daily historical stock bars from Alpaca's market-da
 
 ## Collection path
 
-The collector requests symbols in batches of 20 and follows Alpaca pagination. It fetches raw and fully adjusted SIP bars separately so raw dollar-volume inputs and adjusted price history remain distinguishable. It waits until the last completed NASDAQ session is settled, validates every OHLCV bar, and atomically replaces the prior compressed snapshot only after successful collection.
+The collector requests symbols in batches of 20 and follows Alpaca pagination. It fetches raw and fully adjusted SIP bars separately, uses raw close and raw volume for liquidity calculations, and uses adjusted OHLC for price history. It waits until the last completed NASDAQ session is settled, validates every OHLCV bar, and atomically replaces the prior compressed snapshot only after successful collection.
 
 The Render start script launches one collector loop when both Alpaca credentials are configured and the existing scanner source gate is enabled. It retries every 30 minutes. The snapshot defaults to `/tmp/qs-nasdaq/nasdaq100-scanner.json.gz`, which is ephemeral on Render. After service restart, collection runs again before the endpoint can serve the snapshot. This is a service-local cache, not durable database storage.
 
