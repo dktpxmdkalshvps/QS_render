@@ -108,7 +108,7 @@ def collect_snapshot(api, roster, sessions, path, now=None):
                 if raw is None:
                     raise DataError("Adjusted bar without matching raw bar")
                 fields, volume = adjusted
-                bar = {"date": day, **fields, "rawClose": raw[0], "volume": volume}
+                bar = {"date": day, **fields, "rawClose": raw[0], "volume": raw[1]}
                 validate_bar(bar)
                 bars.append(bar)
             if not bars:
