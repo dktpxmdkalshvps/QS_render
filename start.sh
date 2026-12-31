@@ -13,8 +13,9 @@ if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRI
     done
   ) &
 fi
-# NASDAQ-100 collection is enabled only when the public scanner source is explicitly configured.
-if [[ "${QS_PUBLIC_THEME_SOURCE:-}" == "yahoo_theme_v1" && -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" ]]; then
+# NASDAQ access uses its own Alpaca source identifier and private token.
+QS_NASDAQ_PRIVATE_TOKEN="${QS_NASDAQ_PRIVATE_TOKEN:-}"
+if [[ "${QS_NASDAQ_SOURCE:-}" == "alpaca_sip_adjusted_current_ndx_v1" && ${#QS_NASDAQ_PRIVATE_TOKEN} -ge 32 && -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" ]] 2>/dev/null; then
   (
     while true; do
       python -m scripts.collect_nasdaq_scanner --if-due || echo 'NASDAQ-100 Alpaca collection failed; retaining previous snapshot' >&2
