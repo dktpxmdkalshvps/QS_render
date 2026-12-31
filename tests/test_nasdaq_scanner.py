@@ -40,7 +40,7 @@ class NasdaqScannerTests(unittest.TestCase):
         snapshot=collect_snapshot(api,roster,sessions,datetime(2025,2,1,tzinfo=timezone.utc))
         self.assertEqual(len(snapshot['securities']),101)
         self.assertEqual([len(call[0]) for call in api.calls],[20,20,20,20,20,1,20,20,20,20,20,1])
-        self.assertEqual([call[1] for call in api.calls],['raw']*6+['all']*6)
+        self.assertEqual([call[1] for call in api.calls],['raw','all']*6)
         self.assertEqual(snapshot['securities']['T0']['bars'][-1]['volume'],1000)
 
         from sqlalchemy import create_engine
@@ -72,8 +72,8 @@ class NasdaqScannerTests(unittest.TestCase):
         class LatestOnly:
             def bars(self,symbols,start,end,adjustment):
                 day=sessions[-1]
-                yield {symbol:[{'t':day+'T16:00:00Z','o':'100','h':'103','l':'99','c':'101','v':'1000'}
-                               for symbol in symbols]}
+                yield {symbol:[{'t':day+'T16:00:00Z','o':'100','h':'103','l':'99','c':'101','v':'1000'}]
+                      for symbol in symbols}
         sessions=[(date(2025,1,1)+timedelta(days=i)).isoformat() for i in range(21)]
         roster={'members':[{'ticker':f'T{i}','name':f'Test {i}'} for i in range(101)],
                 'source':'test','observedAt':'test'}
