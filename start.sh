@@ -13,5 +13,9 @@ if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRI
     done
   ) &
 fi
+# Explicit one-shot diagnostic. Disabled during normal startup.
+if [[ "${QS_RUN_BACKEND_PROBE:-0}" == "1" ]]; then
+  (python -m app.backend_ingestion_probe || echo 'backend ingestion probe failed' >&2) &
+fi
 python --version
 exec gunicorn app.main:app -k uvicorn.workers.UvicornWorker --bind "0.0.0.0:${PORT:-10000}" --workers "${WEB_CONCURRENCY:-2}" --timeout 120
