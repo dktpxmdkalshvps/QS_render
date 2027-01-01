@@ -13,10 +13,10 @@ import hashlib
 import math
 from zoneinfo import ZoneInfo
 
-import pandas_market_calendars as mcal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.alpaca_data import AlpacaData, DataError
+from app.nasdaq_calendar import completed_sessions
 from app.database import SessionLocal
 from app.models import NasdaqScannerSnapshot
 from app.nasdaq_scanner import read_snapshot_payload
@@ -28,21 +28,6 @@ NY = ZoneInfo("America/New_York")
 BATCH_SIZE = 20
 SESSION_SETTLE = timedelta(minutes=20)
 SIP_DELAY = timedelta(minutes=16)
-
-
-def completed_sessions(now):
-    if now.tzinfo is None:
-        raise ValueError("Timezone-aware clock required")
-    local_day = now.astimezone(NY).date()
-    schedule = mcal.get_calendar("NASDAQ").schedule(
-        start_date=local_day - timedelta(days=1500), end_date=local_day
-    )
-    cutoff = now - SESSION_SETTLE
-    return [
-        day.date().isoformat()
-        for day, close in schedule.market_close.items()
-        if close.to_pydatetime() <= cutoff
-    ]
 
 
 def query_end(last_session, now):
