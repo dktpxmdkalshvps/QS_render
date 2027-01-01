@@ -33,8 +33,10 @@ class NasdaqMigrationTests(unittest.TestCase):
         with patch("app.config.get_settings") as settings:
             settings.return_value.database_url = URL
             command.upgrade(cfg, "202605150001")
-            with self.assertRaisesRegex(RuntimeError, "SCHEMA_MISMATCH"):
-                assert_runtime_schema(engine)
+            # New release must start on the previous schema; NASDAQ remains unavailable.
+            assert_runtime_schema(engine)
+            from sqlalchemy import inspect
+            self.assertFalse(inspect(engine).has_table('nasdaq_scanner_snapshots'))
             with engine.begin() as conn:
                 conn.execute(text("CREATE TABLE ci_preservation_marker (value text NOT NULL)"))
                 conn.execute(text("INSERT INTO ci_preservation_marker VALUES ('preserved')"))
