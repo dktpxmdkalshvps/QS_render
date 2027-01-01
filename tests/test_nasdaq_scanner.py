@@ -138,9 +138,29 @@ class NasdaqScannerTests(unittest.TestCase):
 
     def test_coverage_gate_not_fabricated_excess(self):
         s=fixture();del s['securities']['T0'];s['errors']['T0']='missing'
-        p=prepare(s);r=scan(s,p,z_min=-5,adv_min=0)
+        p=prepare(s)
+        with patch('app.nasdaq_scanner.completed_sessions',return_value=s['sessions']):
+            r=scan(s,p,z_min=-5,adv_min=0)
         self.assertEqual(r['dataStatus'],'partial');self.assertEqual(r['collectedCount'],3)
         self.assertEqual(r['stats']['matured'],0)
+
+    def test_latest_completed_exchange_session_controls_freshness(self):
+        s=fixture()
+        s['fetchedAt']='2026-12-31T22:00:00+00:00'
+        now=datetime(2026,12,31,22,30,tzinfo=timezone.utc)
+        s['sessions'][-1]='2026-12-30'
+        r=scan(s,{},now=now)
+        self.assertEqual(r['dataStatus'],'stale')
+        self.assertEqual(r['expectedLatestSession'],'2026-12-31')
+        self.assertEqual(r['freshnessReason'],'missing_latest_session')
+        s['sessions'][-1]='2026-12-31'
+        prepared={'2026-12-31':[{'price':1} for _ in s['securities']]}
+        self.assertEqual(scan(s,prepared,now=now)['dataStatus'],'available')
+        holiday=datetime(2027,1,1,18,tzinfo=timezone.utc)
+        r=scan(s,prepared,now=holiday)
+        self.assertEqual(r['expectedLatestSession'],'2026-12-31')
+        self.assertEqual(r['dataStatus'],'available')
+        self.assertEqual(scan(s,{},now=holiday)['dataStatus'],'partial')
 
     def test_calendar_selection_and_order_independence(self):
         s=fixture();p=prepare(s)
