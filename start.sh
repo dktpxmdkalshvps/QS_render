@@ -13,6 +13,16 @@ if [[ -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" && ${#QS_SP500_PRI
     done
   ) &
 fi
+# NASDAQ access uses its own Alpaca source identifier and private token.
+QS_NASDAQ_PRIVATE_TOKEN="${QS_NASDAQ_PRIVATE_TOKEN:-}"
+if [[ "${QS_NASDAQ_SOURCE:-}" == "alpaca_sip_adjusted_current_ndx_v1" && ${#QS_NASDAQ_PRIVATE_TOKEN} -ge 32 && -n "${ALPACA_API_KEY:-}" && -n "${ALPACA_SECRET_KEY:-}" ]] 2>/dev/null; then
+  (
+    while true; do
+      python -m scripts.collect_nasdaq_scanner --if-due || echo 'NASDAQ-100 Alpaca collection failed; retaining previous snapshot' >&2
+      sleep 1800
+    done
+  ) &
+fi
 # Explicit one-shot diagnostic. Disabled during normal startup.
 if [[ "${QS_RUN_BACKEND_PROBE:-0}" == "1" ]]; then
   (python -m app.backend_ingestion_probe || echo 'backend ingestion probe failed' >&2) &

@@ -1,13 +1,12 @@
 """Read-only, current-roster descriptive volume scanner; no PIT/alpha claims."""
 from datetime import date,datetime,timezone,timedelta
 from functools import lru_cache
-import gzip,json,math
-from pathlib import Path
+import gzip,json,math,hashlib
 from statistics import fmean,pstdev
 from app.research_screen import DISCLAIMER
 from app.ohlcv import validate_bar
+from app.nasdaq_calendar import completed_sessions
 
-SNAPSHOT=Path(__file__).resolve().parents[1]/'data/nasdaq100-scanner.json.gz'
 
 
 def prepare(snapshot):
@@ -51,9 +50,18 @@ def prepare(snapshot):
 
 
 @lru_cache(maxsize=2)
-def read_snapshot(path,mtime):
-    snapshot=json.loads(gzip.decompress(Path(path).read_bytes()))
-    if snapshot.get('version')!=1 or snapshot.get('source')!='yahoo_daily_current_ndx_v1':raise ValueError('Unsupported snapshot')
+def read_snapshot_payload(payload,checksum):
+    if hashlib.sha256(payload).hexdigest()!=checksum: raise ValueError('Snapshot checksum mismatch')
+    snapshot=json.loads(gzip.decompress(payload))
+    if snapshot.get('version')!=1 or snapshot.get('source')!='alpaca_sip_adjusted_current_ndx_v1':raise ValueError('Unsupported snapshot')
+    if len(snapshot['sessions']) < 21: raise ValueError('Insufficient 21-session calendar')
+    latest_window=snapshot['sessions'][-21:]
+    roster_symbols={r['ticker'] for r in snapshot['roster']['members']}
+    if set(snapshot['securities']) & set(snapshot.get('errors',{})): raise ValueError('Conflicting roster coverage')
+    if set(snapshot['securities']) | set(snapshot.get('errors',{})) != roster_symbols: raise ValueError('Incomplete roster coverage map')
+    for security in snapshot['securities'].values():
+        if [b['date'] for b in security['bars'][-21:]] != latest_window:
+            raise ValueError('NASDAQ-100 security lacks 21 consecutive latest sessions')
     if not snapshot['sessions'] or snapshot['sessions']!=sorted(set(snapshot['sessions'])):raise ValueError('Invalid calendar')
     roster=snapshot['roster']['members'];symbols=[r['ticker'] for r in roster]
     if len(symbols)!=len(set(symbols)) or not set(snapshot['securities'])<=set(symbols):raise ValueError('Invalid roster')
@@ -69,7 +77,7 @@ def summary(rows,cost_bps):
             'hitRatePct':100*sum(x>0 for x in excess)/len(excess) if excess else None}
 
 
-def scan(snapshot,prepared,asof=None,z_min=.6,adv_min=20_000_000,cost_bps=10,above_ma=False,ticker=None):
+def scan(snapshot,prepared,asof=None,z_min=.6,adv_min=20_000_000,cost_bps=10,above_ma=False,ticker=None,now=None):
     latest=snapshot['sessions'][-1];asof=asof or latest
     if asof not in snapshot['sessions']:raise ValueError('기준일은 제공된 거래일 중 선택하세요.')
     def eligible(r):return r['price']>=5 and (not above_ma or r['aboveMa200'] is True)
@@ -88,15 +96,22 @@ def scan(snapshot,prepared,asof=None,z_min=.6,adv_min=20_000_000,cost_bps=10,abo
     chart=[]
     if selected:
         chart=[{**b,'dollarVolume':b['rawClose']*b['volume']} for b in snapshot['securities'][selected]['bars'] if b['date']<=asof][-60:]
-    fetched=datetime.fromisoformat(snapshot['fetchedAt']);now=datetime.now(timezone.utc)
+    fetched=datetime.fromisoformat(snapshot['fetchedAt']);now=now or datetime.now(timezone.utc)
     if fetched.tzinfo is None or fetched>now:raise ValueError('Invalid fetch timestamp')
-    stale=now-fetched>timedelta(hours=96)
+    expected_sessions=completed_sessions(now)
+    if not expected_sessions:raise ValueError('No completed NASDAQ sessions')
+    expected_latest=expected_sessions[-1]
+    reason=('missing_latest_session' if latest<expected_latest else
+            'future_session' if latest>expected_latest else
+            'expired_fetch' if now-fetched>timedelta(hours=96) else None)
+    stale=reason is not None
+    evaluated=len(prepared.get(asof,[]))
     return {'disclaimer':DISCLAIMER,'universe':'NASDAQ-100','universeMode':'current_constituents_not_PIT',
             'source':snapshot['source'],'rosterSource':snapshot['roster']['source'],
-            'rosterObservedAt':snapshot['roster']['observedAt'],'asof':asof,'latestSession':latest,'fetchedAt':snapshot['fetchedAt'],
-            'dataStatus':'stale' if stale else 'partial' if snapshot['errors'] or len(snapshot['securities'])<len(snapshot['roster']['members']) else 'available',
+            'rosterObservedAt':snapshot['roster']['observedAt'],'asof':asof,'latestSession':latest,'expectedLatestSession':expected_latest,'freshnessReason':reason,'fetchedAt':snapshot['fetchedAt'],
+            'dataStatus':'stale' if stale else 'partial' if snapshot['errors'] or len(snapshot['securities'])<len(snapshot['roster']['members']) or evaluated<len(snapshot['securities']) else 'available',
             'expectedCount':len(snapshot['roster']['members']),'collectedCount':len(snapshot['securities']),
-            'evaluatedCount':len(prepared.get(asof,[])),'errors':snapshot['errors'],
+            'evaluatedCount':evaluated,'errors':snapshot['errors'],
             'dates':list(reversed([d for d in snapshot['sessions'] if d<=latest and d in prepared][-252:])),
             'rows':[{**r,'excess5NetPct':100*(r['excess5']-2*cost_bps/10000) if r['excess5'] is not None else None} for r in rows],
             'stats':summary(chosen,cost_bps),'matrix':cells,'selected':selected,'chart':chart,

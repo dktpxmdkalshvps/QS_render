@@ -1,0 +1,46 @@
+name: NASDAQ-100 live Alpaca and Render rollback validation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "scripts/collect_nasdaq_scanner.py"
+      - "app/nasdaq_scanner.py"
+      - "app/routers/scanner.py"
+      - "app/models.py"
+      - "alembic/versions/**"
+      - "tools/nasdaq_alpaca_render_probe.py"
+      - ".github/workflows/nasdaq-alpaca-live-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  live-101-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify required test secrets are present
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+        run: |
+          test -n "$ALPACA_API_KEY" || { echo "ALPACA_API_KEY secret is missing"; exit 1; }
+          test -n "$ALPACA_SECRET_KEY" || { echo "ALPACA_SECRET_KEY secret is missing"; exit 1; }
+          test -n "$RENDER_DATABASE_URL" || { echo "RENDER_DATABASE_URL secret is missing"; exit 1; }
+      - name: Fetch NASDAQ-100 21-session Alpaca bars and rollback temporary Render insert
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+        run: python tools/nasdaq_alpaca_render_probe.py
